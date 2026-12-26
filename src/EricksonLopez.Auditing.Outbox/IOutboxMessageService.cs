@@ -11,6 +11,6 @@ public interface IOutboxMessageService
     /// <param name="eventType">The type or name of the event represented by the message.</param>
     /// <param name="payload">The serialized message payload content.</param>
     /// <param name="cancellationToken">A token that can be used to cancel the asynchronous operation.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
+    /// <returns>A <see cref="ValueTask"/> representing the asynchronous (or synchronously completed) append operation.</returns>
     ValueTask AppendMessageAsync(string eventType, string payload, CancellationToken cancellationToken = default);
 }

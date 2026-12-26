@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Best Practices & Security Guidelines: EricksonLopez.Auditing
 
 Engineering guidelines and security recommendations for maintaining forensic data integrity, compliance readiness, and maximum performance in mission-critical environments.

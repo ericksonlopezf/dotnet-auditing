@@ -34,6 +34,7 @@ internal sealed class FakeDbCommand : DbCommand
             throw new InvalidOperationException("Connection must be open to execute reader.");
         }
         _connection.ExecutedCommands.Add(this);
+        if (_connection.OnCommandExecute?.Invoke(this) is { } ex) throw ex;
         if (_connection.ReaderQueues.Count > 0)
         {
             return _connection.ReaderQueues.Dequeue()(this);
@@ -47,6 +48,7 @@ internal sealed class FakeDbCommand : DbCommand
             throw new InvalidOperationException("Connection must be open to execute non-query.");
         }
         _connection.ExecutedCommands.Add(this);
+        if (_connection.OnCommandExecute?.Invoke(this) is { } ex) throw ex;
         if (_connection.NonQueryResults.Count > 0)
         {
             return _connection.NonQueryResults.Dequeue();
@@ -60,6 +62,11 @@ internal sealed class FakeDbCommand : DbCommand
             throw new InvalidOperationException("Connection must be open to execute scalar.");
         }
         _connection.ExecutedCommands.Add(this);
+        if (_connection.OnCommandExecute?.Invoke(this) is { } ex) throw ex;
+        if (_connection.ScalarResults.Count > 0)
+        {
+            return _connection.ScalarResults.Dequeue();
+        }
         return null;
     }
     public override void Prepare() { }

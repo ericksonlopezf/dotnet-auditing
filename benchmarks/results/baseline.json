@@ -1,33 +1,38 @@
 {
   "$schema": "https://raw.githubusercontent.com/dotnet/BenchmarkDotNet/master/docs/guide/reports.md",
   "SchemaVersion": "1.0",
-  "GeneratedAt": "2026-09-08T00:00:00Z",
+  "GeneratedAt": "2026-12-13T15:00:00Z",
   "Description": "Canonical zero-allocation and latency performance baseline for dotnet-auditing",
-  "ZeroAllocPattern": "^(Bind|Map|Tap|ValidateAll|Success|Failure|ZeroAlloc|Span|Stackalloc|TryFormat|.*_TState.*)",
+  "ZeroAllocPattern": "^(GenerateAuditId|.*ZeroAlloc.*|.*Stackalloc.*|.*Span.*|.*TryFormat.*)$",
   "Benchmarks": {
     "GenerateAuditId": {
-      "MeanNs": 150.0,
-      "AllocatedBytes": 32,
-      "ZeroAlloc": false
+      "MeanNs": 70.447,
+      "AllocatedBytes": 0,
+      "ZeroAlloc": true
     },
     "ComputeHash": {
-      "MeanNs": 150.0,
-      "AllocatedBytes": 32,
+      "MeanNs": 489.343,
+      "AllocatedBytes": 152,
       "ZeroAlloc": false
     },
     "VerifyHash": {
-      "MeanNs": 150.0,
-      "AllocatedBytes": 32,
+      "MeanNs": 677.767,
+      "AllocatedBytes": 152,
       "ZeroAlloc": false
     },
     "AppendSingleRecord": {
-      "MeanNs": 150.0,
-      "AllocatedBytes": 32,
+      "MeanNs": 10.925,
+      "AllocatedBytes": 16,
       "ZeroAlloc": false
     },
     "QueryWithKeysetFilter": {
-      "MeanNs": 150.0,
-      "AllocatedBytes": 32,
+      "MeanNs": 20742.275,
+      "AllocatedBytes": 22184,
+      "ZeroAlloc": false
+    },
+    "ApplySensitivityPipelineAsync": {
+      "MeanNs": 192.451,
+      "AllocatedBytes": 120,
       "ZeroAlloc": false
     }
   }

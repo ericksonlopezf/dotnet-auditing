@@ -18,8 +18,30 @@ public sealed partial class DapperAuditStoreOptions
     /// </summary>
     public Func<IDbConnection> ConnectionFactory { get; set; } = null!;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether extended multi-plane, organization, security classification, impersonation, metadata, and key identifier columns are persisted and projected.
+    /// </summary>
+    /// <value>
+    /// <see langword="true"/> to persist and query the v3.0.0 extended security schema (<c>002_security_plane_and_impersonation.sql</c>); <see langword="false"/> when targeting legacy v2.0 tables.
+    /// The default value is <see langword="true"/>.
+    /// </value>
+    public bool IncludeExtendedSecurityColumns { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the SQL pagination dialect emitted for row-limiting queries.
+    /// </summary>
+    /// <value>
+    /// The SQL pagination dialect (<see cref="DapperSqlDialect.AnsiFetchFirst"/> for ANSI SQL:2008 targets).
+    /// The default value is <see cref="DapperSqlDialect.StandardLimit"/>.
+    /// </value>
+    public DapperSqlDialect Dialect { get; set; } = DapperSqlDialect.StandardLimit;
+
     /// <summary>Gets or sets the database table name where audit records are stored.</summary>
-    /// <exception cref="ArgumentException"><paramref name="value"/> is not a valid SQL identifier</exception>
+    /// <value>
+    /// A valid SQL identifier matching <c>^[a-zA-Z_][a-zA-Z0-9_]*$</c>; assigning <see langword="null"/> or white-space resets the value to <c>audit_records</c>.
+    /// The default value is <c>audit_records</c>.
+    /// </value>
+    /// <exception cref="ArgumentException"><paramref name="value"/> is not a valid SQL identifier.</exception>
     public string Table
     {
         get => _table;

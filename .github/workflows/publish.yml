@@ -1,29 +1,14 @@
 # Copyright © Erickson Lopez. MIT License.
 name: Publish NuGet
 
-# ─── Triggers ─────────────────────────────────────────────────────────────────
-# 1. Automatic: Triggered by Release Please when a release PR is merged.
-#    The workflow_dispatch input 'version' will be set to the new SemVer.
-# 2. Manual: Also triggered by pushing a 'v*.*.*' tag manually (legacy support).
-# 3. Manual dispatch: Via GitHub UI for debugging.
-#
-# Automatic versioning flow:
-#   Commit with Conventional prefix (e.g. 'feat:') →
-#   release-please.yml creates/updates Release PR →
-#   Maintainer merges Release PR →
-#   release-please creates GitHub Release + tag vX.Y.Z →
-#   release-please triggers this workflow via workflow_dispatch →
-#   Pack → Sign → Attest → Publish to NuGet.org
-# ─────────────────────────────────────────────────────────────────────────────────
-
 on:
   push:
     tags:
-      - "v*.*.*"           # Legacy: manual tag push still works
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to publish (e.g. 1.2.3 — without 'v' prefix)"
+        description: "Version to publish (e.g. 3.0.0 — without 'v' prefix)"
         required: false
         type: string
 
@@ -31,8 +16,10 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
+permissions:
+  contents: read
+
 jobs:
-  # ─── Job 1: Verify Stryker Mutation Quality Gate on main ────────────────────
   mutation-gate-check:
     name: Verify Mutation Quality Gate
     runs-on: ubuntu-latest
@@ -45,9 +32,11 @@ jobs:
       can_proceed: ${{ steps.check.outputs.can_proceed }}
       evaluated_commit: ${{ steps.check.outputs.evaluated_commit }}
       mutation_score: ${{ steps.check.outputs.mutation_score }}
+      run_all: ${{ steps.check.outputs.run_all }}
+      base_ref: ${{ steps.check.outputs.base_ref }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -59,7 +48,6 @@ jobs:
             const verifyMutationGate = require('./scripts/verify-mutation-gate.js');
             await verifyMutationGate({ github, context, core });
 
-  # ─── Job 2: Conditional Stryker Execution if needed ────────────────────────
   stryker-gate:
     name: Run Stryker Mutation Gate (Conditional)
     needs: mutation-gate-check
@@ -71,159 +59,104 @@ jobs:
     uses: ./.github/workflows/mutation-testing.yml
     with:
       mutation-level: "Standard"
+      run-all: ${{ needs.mutation-gate-check.outputs.run_all != 'false' }}
+      base-ref: ${{ needs.mutation-gate-check.outputs.base_ref || 'origin/main' }}
+      head-ref: ${{ github.sha }}
     secrets: inherit
-
-  benchmark-gate:
-    name: Benchmark Validation & Baseline
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      - name: Setup .NET (multi-version for cross-TFM benchmarks)
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
-        with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
-
-      - name: Restore dependencies
-        run: dotnet restore EricksonLopez.Auditing.slnx
-
-      - name: Build (Release)
-        run: dotnet build EricksonLopez.Auditing.slnx --no-restore --configuration Release
-
-      # ─── Run BenchmarkDotNet for each supported target framework ─────────
-      - name: Run benchmarks (.NET 8.0)
-        run: >
-          dotnet run
-          --project benchmarks/EricksonLopez.Auditing.Benchmarks/EricksonLopez.Auditing.Benchmarks.csproj
-          --configuration Release
-          --framework net8.0
-          --
-          --filter "*"
-          --job short
-          --exporters json markdown
-          --artifacts ./benchmarks/results/net8.0
-
-      - name: Run benchmarks (.NET 9.0)
-        run: >
-          dotnet run
-          --project benchmarks/EricksonLopez.Auditing.Benchmarks/EricksonLopez.Auditing.Benchmarks.csproj
-          --configuration Release
-          --framework net9.0
-          --
-          --filter "*"
-          --job short
-          --exporters json markdown
-          --artifacts ./benchmarks/results/net9.0
-
-      - name: Run benchmarks (.NET 10.0)
-        run: >
-          dotnet run
-          --project benchmarks/EricksonLopez.Auditing.Benchmarks/EricksonLopez.Auditing.Benchmarks.csproj
-          --configuration Release
-          --framework net10.0
-          --
-          --filter "*"
-          --job short
-          --exporters json markdown
-          --artifacts ./benchmarks/results/net10.0
-
-      - name: Upload benchmark results as artifact
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: release-benchmark-results-${{ github.run_id }}
-          path: benchmarks/results/
-          retention-days: 90
 
   publish:
     name: Pack & Publish
-    needs: [mutation-gate-check, stryker-gate, benchmark-gate]
+    needs: [mutation-gate-check, stryker-gate]
     if: |
       always() &&
       (needs.mutation-gate-check.result == 'success') &&
-      (needs.benchmark-gate.result == 'success') &&
       (
         (needs.mutation-gate-check.outputs.needs_stryker == 'false' && needs.mutation-gate-check.outputs.can_proceed == 'true') ||
         (needs.mutation-gate-check.outputs.needs_stryker == 'true' && needs.stryker-gate.result == 'success')
       )
     runs-on: ubuntu-latest
     permissions:
-      id-token: write        # Required for Sigstore OIDC attestation
-      contents: write        # Required for GitHub Release creation
-      attestations: write    # Required for actions/attest-build-provenance
-      statuses: read         # Required to query commit statuses for Stryker quality gate
-      actions: read          # Required to query workflow runs for Stryker quality gate
+      id-token: write
+      contents: write
+      attestations: write
+      statuses: read
+      actions: read
 
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      # ─── Resolve version ──────────────────────────────────────────────────────
-      # Priority: workflow_dispatch input → git tag → fallback to Directory.Build.props
       - name: Resolve version
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ -n "$INPUT_VERSION" ]; then
-            echo "VERSION=$INPUT_VERSION" >> $GITHUB_OUTPUT
+            echo "VERSION=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
             echo "Resolved version from workflow_dispatch input: $INPUT_VERSION"
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
-            echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+            echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
             echo "Resolved version from git tag: $VERSION"
           else
-            VERSION=$(grep -oP '(?<=<VersionPrefix>)[^<]+' Directory.Build.props || echo "1.0.0")
-            echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+            VERSION=$(grep -oP '(?<=<VersionPrefix>)[^<]+' Directory.Build.props)
+            if [ -z "$VERSION" ]; then
+              echo "::error::Failed to resolve VersionPrefix from Directory.Build.props."
+              exit 1
+            fi
+            echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
             echo "Resolved version from Directory.Build.props: $VERSION"
           fi
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "10.0.x"
+          dotnet-version: |
+            10.0.x
 
-      # ─── Strong Name key ──────────────────────────────────────────────────────
-      - name: Restore Strong Name key
-        env:
-          SNK_KEY: ${{ secrets.SNK_KEY }}
+      - name: Verify Governance & Compliance
+        shell: pwsh
+        run: ./scripts/verify-compliance.ps1
+
+      - name: Verify repository Strong Name keypair
+        shell: pwsh
         run: |
-          if [ -n "$SNK_KEY" ]; then
-            echo "$SNK_KEY" | tr -d '\n\r ' | base64 --decode > EricksonLopez.snk
-            echo "Strong Name key restored from secret."
-          else
-            echo "SNK_KEY secret not set — building without strong name signing."
-          fi
+          $snkPath = Join-Path (Get-Location) "EricksonLopez.Auditing.snk"
+          if (-not (Test-Path $snkPath)) {
+            Write-Error "Missing EricksonLopez.Auditing.snk in repository root."
+            exit 1
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($snkPath)
+          if ($bytes.Length -lt 596 -or $bytes[0] -ne 0x07 -or $bytes[1] -ne 0x02 -or $bytes[2] -ne 0x00 -or $bytes[3] -ne 0x00) {
+            Write-Error "EricksonLopez.Auditing.snk must be a full strong-name PRIVATEKEYBLOB (0x00000207), found $($bytes.Length) bytes."
+            exit 1
+          }
+          "PublicSign=false" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Verified full Strong Name keypair ($($bytes.Length) bytes, PublicSign=false)."
 
       - name: Restore
         run: dotnet restore EricksonLopez.Auditing.slnx
 
       - name: Build (Release)
-        run: dotnet build EricksonLopez.Auditing.slnx --no-restore --configuration Release
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+        run: dotnet build EricksonLopez.Auditing.slnx --no-restore --configuration Release -p:VersionPrefix="$VERSION" -p:ContinuousIntegrationBuild=true
 
-      # ─── Full test suite before publish ──────────────────────────────────────
       - name: Run tests before publish
         run: |
           dotnet test EricksonLopez.Auditing.slnx \
             --no-build \
             --configuration Release \
             --filter "Category!=Integration" \
-            --logger "trx" \
+            --logger "trx;LogFileName=test-results.trx" \
             --results-directory ./test-results \
             --collect:"XPlat Code Coverage" \
             -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
 
       - name: Upload coverage to Codecov (publish gate)
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: "**/coverage.opencover.xml"
@@ -231,13 +164,17 @@ jobs:
           flags: publish-gate
           name: codecov-publish
 
-      # ─── Pack all packages ────────────────────────────────────────────────────
       - name: Pack All Packages
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
         run: |
-          VERSION="${{ steps.version.outputs.VERSION }}"
-          PACK_ARGS="--no-build --configuration Release --output ./nupkgs -p:VersionPrefix=$VERSION -p:TreatWarningsAsErrors=true"
+          PACK_ARGS="--no-build --configuration Release --output ./nupkgs -p:VersionPrefix=$VERSION -p:TreatWarningsAsErrors=true -p:ContinuousIntegrationBuild=true"
           dotnet pack src/EricksonLopez.Auditing.Abstractions/EricksonLopez.Auditing.Abstractions.csproj $PACK_ARGS
           dotnet pack src/EricksonLopez.Auditing/EricksonLopez.Auditing.csproj $PACK_ARGS
+          dotnet pack src/EricksonLopez.Auditing.Analyzers/EricksonLopez.Auditing.Analyzers.csproj $PACK_ARGS
+          dotnet pack src/EricksonLopez.Auditing.AzureKeyVault/EricksonLopez.Auditing.AzureKeyVault.csproj $PACK_ARGS
+          dotnet pack src/EricksonLopez.Auditing.Outbox/EricksonLopez.Auditing.Outbox.csproj $PACK_ARGS
+          dotnet pack src/EricksonLopez.Auditing.Serilog/EricksonLopez.Auditing.Serilog.csproj $PACK_ARGS
           dotnet pack src/EricksonLopez.Auditing.Dapper/EricksonLopez.Auditing.Dapper.csproj $PACK_ARGS
           dotnet pack src/EricksonLopez.Auditing.EntityFrameworkCore/EricksonLopez.Auditing.EntityFrameworkCore.csproj $PACK_ARGS
           dotnet pack src/EricksonLopez.Auditing.MongoDb/EricksonLopez.Auditing.MongoDb.csproj $PACK_ARGS
@@ -251,13 +188,45 @@ jobs:
           echo "Packed packages:"
           ls -la ./nupkgs/
 
-      # ─── Sigstore Provenance Attestation ─────────────────────────────────────
+      - name: Verify All 16 Lockstep Packages & Strong-Name PublicKeyToken
+        shell: pwsh
+        run: |
+          $nupkgs = @(Get-ChildItem ./nupkgs -Filter "*.nupkg" | Where-Object { $_.Name -notlike "*.snupkg" })
+          $snupkgs = @(Get-ChildItem ./nupkgs -Filter "*.snupkg")
+          if ($nupkgs.Count -ne 16) {
+            Write-Error "Expected exactly 16 .nupkg archives in ./nupkgs/, found $($nupkgs.Count)."
+            exit 1
+          }
+          if ($snupkgs.Count -ne 15) {
+            Write-Error "Expected exactly 15 .snupkg archives in ./nupkgs/, found $($snupkgs.Count)."
+            exit 1
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($pkg in $nupkgs) {
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString("N"))
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($pkg.FullName, $tmp)
+            try {
+              $libDir = Join-Path $tmp "lib"
+              if (Test-Path $libDir) {
+                foreach ($dll in @(Get-ChildItem $libDir -Recurse -Filter "*.dll")) {
+                  $tok = ([System.Reflection.AssemblyName]::GetAssemblyName($dll.FullName).GetPublicKeyToken() | ForEach-Object { $_.ToString("x2") }) -join ""
+                  if ($tok -ne "e883f1b2f994ca89") {
+                    Write-Error "Unexpected PublicKeyToken '$tok' on $($dll.Name) (expected e883f1b2f994ca89)."
+                    exit 1
+                  }
+                }
+              }
+            } finally {
+              Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Write-Host "Verified 16 .nupkg + 15 .snupkg with PublicKeyToken=e883f1b2f994ca89."
+
       - name: Generate Sigstore Provenance Attestation
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: './nupkgs/*.nupkg'
 
-      # ─── NuGet.org publish via OIDC ──────────────────────────────────────────
       - name: NuGet login (OIDC)
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: login
@@ -265,16 +234,18 @@ jobs:
           user: ericksonlopezf
 
       - name: Push to NuGet.org
-        run: >
-          dotnet nuget push ./nupkgs/*.nupkg
-          --api-key ${{ steps.login.outputs.NUGET_API_KEY }}
-          --source https://api.nuget.org/v3/index.json
-          --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -e
+          dotnet nuget push ./nupkgs/*.nupkg \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
 
-      # ─── GitHub Release ───────────────────────────────────────────────────────
       - name: Create GitHub Release (tag-triggered only)
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: v${{ steps.version.outputs.VERSION }}
           name: Release ${{ steps.version.outputs.VERSION }}
@@ -286,6 +257,10 @@ jobs:
             |---------|---------|
             | `EricksonLopez.Auditing.Abstractions` | `${{ steps.version.outputs.VERSION }}` |
             | `EricksonLopez.Auditing` | `${{ steps.version.outputs.VERSION }}` |
+            | `EricksonLopez.Auditing.Analyzers` | `${{ steps.version.outputs.VERSION }}` |
+            | `EricksonLopez.Auditing.AzureKeyVault` | `${{ steps.version.outputs.VERSION }}` |
+            | `EricksonLopez.Auditing.Outbox` | `${{ steps.version.outputs.VERSION }}` |
+            | `EricksonLopez.Auditing.Serilog` | `${{ steps.version.outputs.VERSION }}` |
             | `EricksonLopez.Auditing.Dapper` | `${{ steps.version.outputs.VERSION }}` |
             | `EricksonLopez.Auditing.EntityFrameworkCore` | `${{ steps.version.outputs.VERSION }}` |
             | `EricksonLopez.Auditing.MongoDb` | `${{ steps.version.outputs.VERSION }}` |
@@ -300,6 +275,8 @@ jobs:
             ---
 
             For detailed changes, see [CHANGELOG.md](https://github.com/ericksonlopezf/dotnet-auditing/blob/${{ github.ref_name }}/CHANGELOG.md).
-          files: ./nupkgs/*.nupkg
+          files: |
+            ./nupkgs/*.nupkg
+            ./nupkgs/*.snupkg
           draft: false
           prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}

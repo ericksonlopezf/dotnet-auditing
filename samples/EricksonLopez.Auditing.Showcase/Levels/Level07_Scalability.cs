@@ -2,16 +2,18 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 7 — Scalability: Keyset Cursor Pagination & Advanced AuditQuery Filters
-/// </summary>
-public static class Level07_Scalability
+public sealed class Level07_Scalability : ILevel
 {
+    public int LevelNumber => 7;
+    public string Title => "Scalability (Keyset Cursor Pagination & Filters)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -58,7 +60,7 @@ public static class Level07_Scalability
         await store.AppendBatchAsync(seedRecords);
         Console.WriteLine($"✓ {totalRecords} records seeded successfully.\n");
 
-        // ── 2. Keyset Cursor Pagination ──────────────────────────────────────────
+        // 2. Keyset Cursor Pagination
         Console.WriteLine($"2. Iterating pages via Keyset Cursor (PageSize = {pageSize}):");
         Console.WriteLine("   ┌──────┬──────────────────┬──────────────────────────────────────┬─────────┐");
         Console.WriteLine("   │ Page │ Records Read     │ Last Record ID (Cursor)              │ HasMore │");
@@ -97,7 +99,7 @@ public static class Level07_Scalability
         Console.WriteLine("  • Optimized for time-partitioned tables in PostgreSQL, SQL Server, MySQL, and Oracle.\n");
         Console.ResetColor();
 
-        // ── 3. Query by ActorId ──────────────────────────────────────────────────
+        // 3. Query by ActorId
         Console.WriteLine("3. Filter by ActorId (AuditQuery.ActorId):");
         var byActorQuery = await store.QueryAsync(new AuditQuery
         {
@@ -107,7 +109,7 @@ public static class Level07_Scalability
         });
         Console.WriteLine($"   • Records from 'user-alice-01': {byActorQuery.Records.Count}");
 
-        // ── 4. Query by CorrelationId ────────────────────────────────────────────
+        // 4. Query by CorrelationId
         Console.WriteLine("\n4. Filter by CorrelationId (AuditQuery.CorrelationId):");
         var byCorrelation = await store.QueryAsync(new AuditQuery
         {
@@ -118,7 +120,7 @@ public static class Level07_Scalability
         Console.WriteLine($"   • Records with CorrelationId='{correlationGroup}': {byCorrelation.Records.Count}");
         Console.WriteLine("   (Traces all events belonging to the same distributed transaction).");
 
-        // ── 5. Query by Date Range ───────────────────────────────────────────────
+        // 5. Query by Date Range
         Console.WriteLine("\n5. Filter by Temporal Range (AuditQuery.From / AuditQuery.To):");
         var from = baseTime.AddSeconds(1);
         var to = baseTime.AddSeconds(15 * 2);
@@ -131,7 +133,7 @@ public static class Level07_Scalability
         });
         Console.WriteLine($"   • Records between {from:HH:mm:ss} and {to:HH:mm:ss} UTC: {byDateRange.Records.Count}");
 
-        // ── 6. Query by Outcome ──────────────────────────────────────────────────
+        // 6. Query by Outcome
         Console.WriteLine("\n6. Filter by Outcome (AuditQuery.Outcome):");
         var byOutcome = await store.QueryAsync(new AuditQuery
         {
@@ -141,7 +143,7 @@ public static class Level07_Scalability
         });
         Console.WriteLine($"   • Records with Outcome=Success: {byOutcome.Records.Count}");
 
-        // ── 7. Combined Filter ───────────────────────────────────────────────────
+        // 7. Combined Filter
         Console.WriteLine("\n7. Combined Filter (ActionCode + ResourceType — Semantic AND):");
         var combined = await store.QueryAsync(new AuditQuery
         {

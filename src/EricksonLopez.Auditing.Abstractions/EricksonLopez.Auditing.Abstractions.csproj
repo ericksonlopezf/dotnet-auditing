@@ -2,9 +2,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
-    <Description>Foundation contracts and primitives for audit trails in .NET 8+. Zero external runtime dependencies. AOT-compatible.</Description>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>Foundation contracts and primitives for audit trails in .NET 10 LTS. Minimal runtime footprint. AOT-compatible.</Description>
     <PackageTags>$(CommonPackageTags);abstractions;contracts;audit-record;uuidv7;native-aot</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

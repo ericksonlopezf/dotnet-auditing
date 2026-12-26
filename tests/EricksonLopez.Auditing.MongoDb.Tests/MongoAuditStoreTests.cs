@@ -274,7 +274,7 @@ public sealed class MongoAuditStoreTests
         var store = new MongoAuditStore(collection);
 
         var act = async () => await store.QueryAsync(new AuditQuery { TenantId = default });
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("TenantId");
+        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("query");
     }
 
     [Theory]
@@ -534,9 +534,9 @@ public sealed class MongoAuditStoreTests
         var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
         var store = new MongoAuditStore(collection);
 
-        var doc1 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A1", ActorId = "u1", ResourceId = "r1", ResourceType = "R1", Source = "S1" };
-        var doc2 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A2", ActorId = "u1", ResourceId = "r2", ResourceType = "R1", Source = "S1" };
-        var doc3 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A3", ActorId = "u1", ResourceId = "r3", ResourceType = "R1", Source = "S1" };
+        var doc1 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A1", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r1", ResourceType = "R1", Source = "S1" };
+        var doc2 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A2", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r2", ResourceType = "R1", Source = "S1" };
+        var doc3 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A3", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r3", ResourceType = "R1", Source = "S1" };
 
         var cursor = Substitute.For<IAsyncCursor<MongoAuditRecordDocument>>();
         cursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(true), Task.FromResult(false));
@@ -561,10 +561,10 @@ public sealed class MongoAuditStoreTests
         var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
         var store = new MongoAuditStore(collection);
 
-        var doc1 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A1", ActorId = "u1", ResourceId = "r1", ResourceType = "R1", Source = "S1" };
-        var doc2 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A2", ActorId = "u1", ResourceId = "r2", ResourceType = "R1", Source = "S1" };
-        var doc3 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A3", ActorId = "u1", ResourceId = "r3", ResourceType = "R1", Source = "S1" };
-        var doc4 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A4", ActorId = "u1", ResourceId = "r4", ResourceType = "R1", Source = "S1" };
+        var doc1 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A1", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r1", ResourceType = "R1", Source = "S1" };
+        var doc2 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A2", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r2", ResourceType = "R1", Source = "S1" };
+        var doc3 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A3", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r3", ResourceType = "R1", Source = "S1" };
+        var doc4 = new MongoAuditRecordDocument { Id = Guid.NewGuid(), TenantId = "t1", ActionCode = "A4", ActorType = (byte)AuditActorType.User, ActorId = "u1", Outcome = (byte)AuditOutcome.Success, ResourceId = "r4", ResourceType = "R1", Source = "S1" };
 
         var cursor = Substitute.For<IAsyncCursor<MongoAuditRecordDocument>>();
         cursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(true), Task.FromResult(false));
@@ -680,37 +680,18 @@ public sealed class MongoAuditStoreTests
         r2.Changes.Should().BeNull(); // Empty changes maps to null
     }
 
-    [Fact]
-    public async Task QueryAsync_PageSizeClamping_Works()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(1001)]
+    [InlineData(2000)]
+    public async Task QueryAsync_PageSizeOutOfRange_ThrowsArgumentOutOfRangeException(int pageSize)
     {
         var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
         var store = new MongoAuditStore(collection);
 
-        FindOptions<MongoAuditRecordDocument, MongoAuditRecordDocument> capturedOptions = null!;
-
-        collection.FindAsync(
-            Arg.Any<FilterDefinition<MongoAuditRecordDocument>>(),
-            Arg.Do<FindOptions<MongoAuditRecordDocument, MongoAuditRecordDocument>>(o => capturedOptions = o),
-            Arg.Any<CancellationToken>())
-            .Returns(_ =>
-            {
-                var cursor = Substitute.For<IAsyncCursor<MongoAuditRecordDocument>>();
-                cursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(true), Task.FromResult(false));
-                cursor.Current.Returns(new List<MongoAuditRecordDocument>());
-                return Task.FromResult(cursor);
-            });
-
-        // PageSize = 0 clamps to 1 -> Limit = 2
-        await store.QueryAsync(new AuditQuery { TenantId = "tenant-clamp", PageSize = 0 });
-        capturedOptions.Limit.Should().Be(2);
-
-        // PageSize = -5 clamps to 1 -> Limit = 2
-        await store.QueryAsync(new AuditQuery { TenantId = "tenant-clamp", PageSize = -5 });
-        capturedOptions.Limit.Should().Be(2);
-
-        // PageSize = 2000 clamps to 1000 -> Limit = 1001
-        await store.QueryAsync(new AuditQuery { TenantId = "tenant-clamp", PageSize = 2000 });
-        capturedOptions.Limit.Should().Be(1001);
+        Func<Task> act = async () => await store.QueryAsync(new AuditQuery { TenantId = "tenant-clamp", PageSize = pageSize });
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -774,6 +755,187 @@ public sealed class MongoAuditStoreTests
         var validServices = new ServiceCollection();
         var act2 = () => validServices.AddMongoDbAuditStore(null!);
         act2.Should().Throw<ArgumentNullException>().WithParameterName("databaseFactory");
+    }
+
+    [Fact]
+    public void UseMongoDb_AppliesDecoratorsAndRegistersSingletonServices()
+    {
+        var services = new ServiceCollection();
+        var fakeDb = Substitute.For<IMongoDatabase>();
+        var fakeCollection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
+        fakeDb.GetCollection<MongoAuditRecordDocument>("audit_records").Returns(fakeCollection);
+
+        services.AddSingleton<IAuditIntegrityProvider, KeyedTestAuditIntegrityProvider>();
+        services.AddSingleton<IAuditHashAlgorithm, HmacSha256AuditHashAlgorithm>();
+        services.AddSingleton<HmacAuditIntegrityService>();
+        services.AddAuditing()
+            .EnableSecurityAlerts()
+            .UseMongoDb(_ => fakeDb);
+
+        using var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.GetType().Name.Should().Contain("SecurityAlert");
+        sp.GetRequiredService<IAuditRecordWriter>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<MongoAuditIntegrityVerifier>();
+        services.First(d => d.ServiceType == typeof(IAuditStore)).Lifetime.Should().Be(ServiceLifetime.Singleton);
+    }
+
+    [Fact]
+    public async Task AppendAsync_CreatesIndexes_ChecksWriteConcern_And_Guards16MbLimit()
+    {
+        var db = Substitute.For<IMongoDatabase>();
+        var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
+        var majorityCollection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
+        var indexManager = Substitute.For<IMongoIndexManager<MongoAuditRecordDocument>>();
+
+        db.GetCollection<MongoAuditRecordDocument>("audit_records").Returns(collection);
+        collection.Settings.Returns(new MongoCollectionSettings());
+        collection.WithWriteConcern(WriteConcern.WMajority).Returns(majorityCollection);
+        collection.Indexes.Returns(indexManager);
+
+        var store = new MongoAuditStore(db, new MongoAuditStoreOptions { MaxDocumentBytes = 256 });
+
+        var small = AuditRecordBuilder.BuildDefault("tenant-size");
+        Func<Task> oversizedAct = async () => await store.AppendAsync(small);
+        await oversizedAct.Should().ThrowAsync<InvalidOperationException>().WithMessage("*maximum document size limit*");
+
+        await indexManager.Received(1).CreateManyAsync(
+            Arg.Is<IEnumerable<CreateIndexModel<MongoAuditRecordDocument>>>(m => m.Count() == 5),
+            Arg.Any<CancellationToken>());
+        await majorityCollection.DidNotReceive().InsertOneAsync(Arg.Any<MongoAuditRecordDocument>(), cancellationToken: Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AppendBatchAsync_MixedTenants_And_InvalidQueryArguments_Throw()
+    {
+        var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
+        var store = new MongoAuditStore(collection);
+
+        Func<Task> mixed = async () => await store.AppendBatchAsync(new[]
+        {
+            AuditRecordBuilder.BuildDefault("t-1"),
+            AuditRecordBuilder.BuildDefault("t-2")
+        });
+        await mixed.Should().ThrowAsync<InvalidOperationException>();
+
+        Func<Task> badCursor = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "t-1",
+            ContinuationToken = "bad-token"
+        });
+        await badCursor.Should().ThrowAsync<ArgumentException>();
+
+        Func<Task> badRange = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "t-1",
+            From = DateTimeOffset.UtcNow,
+            To = DateTimeOffset.UtcNow.AddMinutes(-1)
+        });
+        await badRange.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task DocumentMapping_PreservesSubMillisecondTicks_KeyId_And_ExtendedSecurityColumns()
+    {
+        var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
+        MongoAuditRecordDocument capturedDoc = null!;
+        collection.InsertOneAsync(
+            Arg.Do<MongoAuditRecordDocument>(d => capturedDoc = d),
+            cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+
+        var store = new MongoAuditStore(collection);
+        var subMsTime = new DateTimeOffset(2026, 7, 1, 12, 34, 56, 789, TimeSpan.Zero).AddTicks(4321);
+        var built = AuditRecordBuilder.Create()
+            .WithOccurredAt(subMsTime)
+            .WithTenant("tenant-subms")
+            .WithActor(AuditActorType.User, "usr-1", "User 1")
+            .WithAction("Update")
+            .WithResource("Doc", "d-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-88")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(new AuditImpersonation("admin-1", "Support", "INC-7", "sess-9", AuditActorType.User, "Admin"))
+            .WithMetadata("zone", "eu-west")
+            .Build();
+        var record = built with { OccurredAt = subMsTime, KeyId = "v2" };
+
+        await store.AppendAsync(record);
+        capturedDoc.Should().NotBeNull();
+        capturedDoc.OccurredAtTicks.Should().Be(subMsTime.UtcDateTime.Ticks);
+        capturedDoc.KeyId.Should().Be("v2");
+        capturedDoc.OrganizationId.Should().Be("org-88");
+
+        // Simulate MongoDB 1ms truncation on OccurredAt while OccurredAtTicks preserves exact 100ns ticks
+        capturedDoc.OccurredAt = new DateTime((capturedDoc.OccurredAt.Ticks / TimeSpan.TicksPerMillisecond) * TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
+        var cursor = Substitute.For<IAsyncCursor<MongoAuditRecordDocument>>();
+        cursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(true), Task.FromResult(false));
+        cursor.Current.Returns(new List<MongoAuditRecordDocument> { capturedDoc });
+        collection.FindAsync(
+            Arg.Any<FilterDefinition<MongoAuditRecordDocument>>(),
+            Arg.Any<FindOptions<MongoAuditRecordDocument, MongoAuditRecordDocument>>(),
+            Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(cursor));
+
+        var queryRes = await store.QueryAsync(new AuditQuery { TenantId = "tenant-subms" });
+        queryRes.Records.Should().ContainSingle();
+        var roundTripped = queryRes.Records[0];
+        roundTripped.OccurredAt.Should().Be(subMsTime);
+        roundTripped.KeyId.Should().Be("v2");
+        roundTripped.Context.ExecutionPlane.Should().Be(AuditExecutionPlane.Control);
+        roundTripped.Context.OrganizationId.Should().Be("org-88");
+        roundTripped.SecurityClassification.Should().Be(AuditSecurityClassification.PrivilegedControl);
+        roundTripped.Impersonation!.ImpersonatorId.Should().Be("admin-1");
+        roundTripped.Context.Metadata!["zone"].Should().Be("eu-west");
+    }
+
+    [Fact]
+    public async Task MongoAuditIntegrityVerifier_VerifiesSubMsChain_WithKeyRotation_And_TV05()
+    {
+        var hmac = new HmacAuditIntegrityService(new KeyedTestAuditIntegrityProvider(), new HmacSha256AuditHashAlgorithm());
+        var collection = Substitute.For<IMongoCollection<MongoAuditRecordDocument>>();
+        MongoAuditRecordDocument capturedDoc = null!;
+        collection.InsertOneAsync(
+            Arg.Do<MongoAuditRecordDocument>(d => capturedDoc = d),
+            cancellationToken: Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+
+        var store = new MongoAuditStore(collection);
+        var verifier = new MongoAuditIntegrityVerifier(collection, hmac);
+
+        var t0 = new DateTimeOffset(2026, 7, 1, 12, 0, 0, 100, TimeSpan.Zero).AddTicks(1234);
+        var r1Unsigned = AuditRecordBuilder.BuildDefault("tenant-ver") with { OccurredAt = t0, KeyId = "v2" };
+        var h1 = hmac.ComputeHash(r1Unsigned, null);
+        var r1 = r1Unsigned with { IntegrityHash = h1, PreviousHash = null };
+        await store.AppendAsync(r1);
+        capturedDoc.OccurredAt = new DateTime((capturedDoc.OccurredAt.Ticks / TimeSpan.TicksPerMillisecond) * TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
+
+        var predCursor = Substitute.For<IAsyncCursor<MongoAuditRecordDocument>>();
+        predCursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(false));
+
+        var mainCursor = Substitute.For<IAsyncCursor<MongoAuditRecordDocument>>();
+        mainCursor.MoveNextAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult(true), Task.FromResult(false));
+        mainCursor.Current.Returns(new List<MongoAuditRecordDocument> { capturedDoc });
+
+        collection.FindAsync(
+            Arg.Any<FilterDefinition<MongoAuditRecordDocument>>(),
+            Arg.Any<FindOptions<MongoAuditRecordDocument, MongoAuditRecordDocument>>(),
+            Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(predCursor), Task.FromResult(mainCursor));
+
+        var res = await verifier.VerifyChainAsync("tenant-ver", t0.AddMinutes(-1), t0.AddMinutes(1));
+        res.IsValid.Should().BeTrue();
+        res.VerifiedCount.Should().Be(1);
+    }
+
+    private sealed class KeyedTestAuditIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 2, 2, 2, 2 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v2" ? new byte[] { 2, 2, 2, 2 } : new byte[] { 1, 1, 1, 1 };
     }
 }
 

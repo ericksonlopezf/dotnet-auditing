@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 ## Description
 
 Please provide a clear and concise summary of the changes introduced in this pull request and the motivation behind them.
@@ -36,6 +35,7 @@ Fixes #(issue)
 - [ ] `EricksonLopez.Auditing.EntityFrameworkCore`
 - [ ] `EricksonLopez.Auditing.MongoDb`
 - [ ] `EricksonLopez.Auditing.OpenTelemetry`
+- [ ] `EricksonLopez.Auditing.Serilog`
 - [ ] `EricksonLopez.Auditing.Benchmarks`
 - [ ] `EricksonLopez.Auditing.Showcase`
 

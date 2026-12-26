@@ -10,6 +10,9 @@ on:
         type: string
         default: "10.0.x"
 
+permissions:
+  contents: read
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
@@ -18,14 +21,18 @@ jobs:
   aot-smoke-test:
     name: NativeAOT Smoke Test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: ${{ inputs.dotnet-version }}
 
-      - name: AOT Publish Smoke Test
-        run: dotnet publish tests/EricksonLopez.Auditing.AotSmokeTest/EricksonLopez.Auditing.AotSmokeTest.csproj -c Release -r linux-x64 --self-contained
+      - name: AOT Publish & Execute Smoke Test
+        run: |
+          dotnet publish tests/EricksonLopez.Auditing.AotSmokeTest/EricksonLopez.Auditing.AotSmokeTest.csproj -c Release -r linux-x64 --self-contained /p:TrimmerSingleWarn=false /p:TreatWarningsAsErrors=true -o ./artifacts/aot-smoke
+          ./artifacts/aot-smoke/EricksonLopez.Auditing.AotSmokeTest

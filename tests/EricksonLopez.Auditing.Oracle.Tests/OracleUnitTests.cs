@@ -301,7 +301,7 @@ public sealed class OracleUnitTests
         queryCmd.Parameters["ResourceId"].Value.Should().Be("doc-99");
         queryCmd.Parameters["Outcome"].Value.Should().Be((byte)AuditOutcome.Failure);
         queryCmd.Parameters["CorrelationId"].Value.Should().Be("corr-555");
-        queryCmd.Parameters["CursorId"].Value.Should().Be(cursorId.ToString("N").ToUpperInvariant());
+        queryCmd.Parameters["CursorId"].Value.Should().Be(cursorId.ToString("D"));
 
         result.Records.Should().BeEmpty();
         result.HasMore.Should().BeFalse();
@@ -471,16 +471,17 @@ public sealed class OracleUnitTests
         result.FirstFailedRecordId.Should().BeNull();
         result.FailureReason.Should().BeNull();
 
-        fakeConn.ExecutedCommands.Should().HaveCount(2);
+        fakeConn.ExecutedCommands.Should().HaveCount(4);
         var rlsCmd = fakeConn.ExecutedCommands[0];
         rlsCmd.CommandText.Should().Contain("DBMS_SESSION.SET_IDENTIFIER");
         rlsCmd.Parameters["TenantId"].Value.Should().Be(tenant);
 
-        var queryCmd = fakeConn.ExecutedCommands[1];
+        var queryCmd = fakeConn.ExecutedCommands[2];
         queryCmd.CommandText.Should().Contain("FROM AUDIT_USER.AUDIT_RECORDS");
         queryCmd.Parameters["TenantId"].Value.Should().Be(tenant);
         queryCmd.Parameters["StartDate"].Value.Should().Be(from);
         queryCmd.Parameters["EndDate"].Value.Should().Be(until);
+        fakeConn.ExecutedCommands[3].CommandText.Should().Contain("DBMS_SESSION.CLEAR_IDENTIFIER");
     }
 
     [Fact]
@@ -499,8 +500,8 @@ public sealed class OracleUnitTests
         });
 
         var queryCmd = fakeConn.ExecutedCommands[1];
-        queryCmd.CommandText.Should().Contain("(\"OCCURRED_AT\" > TO_TIMESTAMP(:CursorDate");
-        queryCmd.Parameters["CursorId"].Value.Should().Be(cursorId.ToString("N").ToUpperInvariant());
+        queryCmd.CommandText.Should().Contain("(\"OCCURRED_AT\" > FROM_TZ(TO_TIMESTAMP(:CursorDate");
+        queryCmd.Parameters["CursorId"].Value.Should().Be(cursorId.ToString("D"));
     }
 
     [Fact]
@@ -642,6 +643,7 @@ public sealed class OracleUnitTests
         var hash = _hmac.ComputeHash(r, "prior-hash-from-older-record");
         var rSub = r with { IntegrityHash = hash, PreviousHash = "prior-hash-from-older-record" };
 
+        fakeConn.ScalarResults.Enqueue("prior-hash-from-older-record");
         fakeConn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.CreateOracle(rSub));
 
         var result = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
@@ -873,10 +875,10 @@ public sealed class OracleUnitTests
         var result = await store.QueryAsync(query);
         result.Records.Should().BeEmpty();
 
-        conn.ExecutedCommands.Should().Contain(c => c.CommandText.Contains("TO_TIMESTAMP(:CursorDate, 'YYYY-MM-DD HH24:MI:SS.FF6')"));
+        conn.ExecutedCommands.Should().Contain(c => c.CommandText.Contains("FROM_TZ(TO_TIMESTAMP(:CursorDate, 'YYYY-MM-DD HH24:MI:SS.FF7'), 'UTC')"));
         var queryCmd = conn.ExecutedCommands.First(c => c.CommandText.Contains("TO_TIMESTAMP(:CursorDate"));
-        queryCmd.Parameters["CursorDate"].Value.Should().Be(cursorDate.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture));
-        queryCmd.Parameters["CursorId"].Value.Should().Be(cursorId.ToString("N").ToUpperInvariant());
+        queryCmd.Parameters["CursorDate"].Value.Should().Be(cursorDate.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fffffff", System.Globalization.CultureInfo.InvariantCulture));
+        queryCmd.Parameters["CursorId"].Value.Should().Be(cursorId.ToString("D"));
     }
 
     [Fact]
@@ -958,6 +960,180 @@ public sealed class OracleUnitTests
         var resultEmpty = await verifier.VerifyChainAsync("tenant-raw-changes", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow);
         resultEmpty.IsValid.Should().BeTrue();
         resultEmpty.VerifiedCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void Extensions_UseOracle_AppliesDecoratorsAndRegistersInterfaces()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, TestAuditIntegrityProvider>();
+        services.AddSingleton<IAuditHashAlgorithm, HmacSha256AuditHashAlgorithm>();
+        services.AddSingleton<HmacAuditIntegrityService>();
+        services.AddAuditing()
+            .EnableSecurityAlerts()
+            .UseOracle(opt => opt.ConnectionFactory = () => new FakeDbConnection());
+
+        using var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.GetType().Name.Should().Contain("SecurityAlert");
+        sp.GetRequiredService<ITransactionalAuditStore>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditRecordWriter>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<OracleAuditIntegrityVerifier>();
+    }
+
+    [Fact]
+    public async Task Store_And_Verifier_EmptyStringVsNull_PreservedWithSentinel()
+    {
+        var conn = new FakeDbConnection();
+        var store = new OracleAuditStore(new OracleAuditStoreOptions { ConnectionFactory = () => conn });
+
+        var record = AuditRecordBuilder.Create()
+            .WithTenant("tenant-empty-str")
+            .WithActor(AuditActorType.User, "u-1", "")
+            .WithAction("Create")
+            .WithResource("Doc", "d-1")
+            .WithCorrelationId("")
+            .WithErrorCode("")
+            .Build();
+        var hash = _hmac.ComputeHash(record, null);
+        record = record with { IntegrityHash = hash, PreviousHash = null };
+
+        await store.AppendAsync(record);
+        var insertCmd = conn.ExecutedCommands.First(c => c.CommandText.Contains("INSERT INTO"));
+        var encodedActorName = (string)insertCmd.Parameters["ActorName"].Value!;
+        var encodedCorrId = (string)insertCmd.Parameters["CorrelationId"].Value!;
+        var encodedErr = (string)insertCmd.Parameters["ErrorCode"].Value!;
+        encodedActorName.Should().NotBeNullOrEmpty();
+        encodedCorrId.Should().NotBeNullOrEmpty();
+        encodedErr.Should().NotBeNullOrEmpty();
+
+        var persistedLikeRow = record with
+        {
+            Actor = record.Actor with { DisplayName = encodedActorName },
+            ErrorCode = encodedErr,
+            Context = record.Context with { CorrelationId = encodedCorrId }
+        };
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.CreateOracle(persistedLikeRow));
+        var queryResult = await store.QueryAsync(new AuditQuery { TenantId = "tenant-empty-str" });
+        queryResult.Records[0].Actor.DisplayName.Should().Be(string.Empty);
+        queryResult.Records[0].Context.CorrelationId.Should().Be(string.Empty);
+        queryResult.Records[0].ErrorCode.Should().Be(string.Empty);
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.CreateOracle(persistedLikeRow));
+        var verifier = new OracleAuditIntegrityVerifier(new OracleAuditStoreOptions { ConnectionFactory = () => conn }, _hmac);
+        var verResult = await verifier.VerifyChainAsync("tenant-empty-str", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        verResult.IsValid.Should().BeTrue();
+        verResult.VerifiedCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task QueryAsync_InvalidContinuationToken_And_InvalidDateRange_Throw()
+    {
+        var conn = new FakeDbConnection();
+        var store = new OracleAuditStore(new OracleAuditStoreOptions { ConnectionFactory = () => conn });
+
+        Func<Task> badCursor = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-oracle",
+            ContinuationToken = "not-a-valid-cursor"
+        });
+        await badCursor.Should().ThrowAsync<ArgumentException>();
+
+        Func<Task> badRange = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-oracle",
+            From = DateTimeOffset.UtcNow,
+            To = DateTimeOffset.UtcNow.AddMinutes(-5)
+        });
+        await badRange.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task Store_ExtendedSecurityColumns_And_KeyId_RoundTrip()
+    {
+        var conn = new FakeDbConnection();
+        var store = new OracleAuditStore(new OracleAuditStoreOptions { ConnectionFactory = () => conn });
+        var built = AuditRecordBuilder.Create()
+            .WithTenant("tenant-ext")
+            .WithActor(AuditActorType.User, "usr-1", "Target User")
+            .WithAction("Create")
+            .WithResource("Doc", "d-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-99")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(new AuditImpersonation("admin-1", "Support case", "INC-42", "sess-7", AuditActorType.User, "Admin"))
+            .WithMetadata("env", "prod")
+            .Build();
+        var record = built with
+        {
+            KeyId = "key-v2",
+            Context = built.Context with { IdempotencyKey = "idem-99" }
+        };
+
+        await store.AppendAsync(record);
+        var insertCmd = conn.ExecutedCommands.First(c => c.CommandText.Contains("INSERT INTO"));
+        insertCmd.Parameters["KeyId"].Value.Should().Be("key-v2");
+        insertCmd.Parameters["ExecutionPlane"].Value.Should().Be((byte)AuditExecutionPlane.Control);
+        insertCmd.Parameters["OrganizationId"].Value.Should().Be("org-99");
+        insertCmd.Parameters["SecurityClassification"].Value.Should().Be((byte)AuditSecurityClassification.PrivilegedControl);
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.CreateOracle(record));
+        var result = await store.QueryAsync(new AuditQuery { TenantId = "tenant-ext" });
+        result.Records.Should().ContainSingle();
+        var read = result.Records[0];
+        read.KeyId.Should().Be("key-v2");
+        read.Context.ExecutionPlane.Should().Be(AuditExecutionPlane.Control);
+        read.Context.OrganizationId.Should().Be("org-99");
+        read.SecurityClassification.Should().Be(AuditSecurityClassification.PrivilegedControl);
+        read.Impersonation!.ImpersonatorId.Should().Be("admin-1");
+        read.Context.Metadata!["env"].Should().Be("prod");
+    }
+
+    [Fact]
+    public async Task Verifier_VerifyChainAsync_SingleRecordWithBrokenGenesis_Fails_TV05()
+    {
+        var conn = new FakeDbConnection();
+        var verifier = new OracleAuditIntegrityVerifier(new OracleAuditStoreOptions { ConnectionFactory = () => conn }, _hmac);
+
+        var r = AuditRecordBuilder.BuildDefault("tenant-tv05");
+        var hash = _hmac.ComputeHash(r, "orphaned-prev-hash");
+        var broken = r with { IntegrityHash = hash, PreviousHash = "orphaned-prev-hash" };
+
+        conn.ScalarResults.Enqueue(null);
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.CreateOracle(broken));
+
+        var result = await verifier.VerifyChainAsync("tenant-tv05", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        result.IsValid.Should().BeFalse();
+        result.FirstFailedRecordId.Should().Be(broken.Id);
+    }
+
+    [Fact]
+    public async Task Verifier_VerifyChainAsync_KeyRotation_WithKeyId_Succeeds_TV16()
+    {
+        var conn = new FakeDbConnection();
+        var keyProvider = new KeyedTestAuditIntegrityProvider();
+        var hmac = new HmacAuditIntegrityService(keyProvider, new HmacSha256AuditHashAlgorithm());
+        var verifier = new OracleAuditIntegrityVerifier(new OracleAuditStoreOptions { ConnectionFactory = () => conn }, hmac);
+
+        var r = AuditRecordBuilder.BuildDefault("tenant-keyrot") with { KeyId = "v2" };
+        var hash = hmac.ComputeHash(r, null);
+        var signed = r with { IntegrityHash = hash, PreviousHash = null };
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.CreateOracle(signed));
+        var result = await verifier.VerifyChainAsync("tenant-keyrot", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        result.IsValid.Should().BeTrue();
+        result.VerifiedCount.Should().Be(1);
+    }
+
+    private sealed class KeyedTestAuditIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 2, 2, 2, 2 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v2" ? new byte[] { 2, 2, 2, 2 } : new byte[] { 1, 1, 1, 1 };
     }
 }
 

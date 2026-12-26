@@ -1,6 +1,7 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading.Tasks;
 using EricksonLopez.Auditing.Showcase.Levels;
 
@@ -8,93 +9,79 @@ namespace EricksonLopez.Auditing.Showcase;
 
 public static class Program
 {
-    public static async Task Main(string[] args)
+    private static readonly ILevel[] _levels =
+    [
+        new Level00_Conceptual(),
+        new Level01_QuickStart(),
+        new Level02_Configuration(),
+        new Level03_RealWorldUseCases(),
+        new Level04_AdvancedIntegration(),
+        new Level05_BatchProcessing(),
+        new Level06_ErrorHandling(),
+        new Level07_Scalability(),
+        new Level08_Customization(),
+        new Level09_Providers(),
+        new Level10_EnterpriseArchitecture(),
+        new Level11_ComprehensiveApiCoverage()
+    ];
+
+    public static async Task<int> Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        bool runAll = args.Length > 0 && (args[0] == "--all" || args[0] == "-a");
+        bool runAll = args.Length > 0 &&
+            (string.Equals(args[0], "--all", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(args[0], "-a", StringComparison.OrdinalIgnoreCase));
 
-        if (runAll)
+        if (runAll || Console.IsInputRedirected)
         {
-            await RunAllLevelsAsync();
-            return;
+            return await RunAllLevelsAsync();
         }
 
         while (true)
         {
+            if (!Console.IsOutputRedirected)
+            {
+                Console.Clear();
+            }
+
             PrintHeader();
             Console.WriteLine(" Select a pedagogical level to execute:");
             Console.WriteLine(" ─────────────────────────────────────────────────────────────────────────────");
-            Console.WriteLine(" [0]  Level 0  — Conceptual (Fundamentals, Philosophy & Architectural Boundaries)");
-            Console.WriteLine(" [1]  Level 1  — Quick Start (Minimal Setup, DI & First Audit Record)");
-            Console.WriteLine(" [2]  Level 2  — Full Configuration (Runtime Policies & Batching)");
-            Console.WriteLine(" [3]  Level 3  — Real-World Use Cases (Business Workflows & Permissions)");
-            Console.WriteLine(" [4]  Level 4  — Advanced Integration (Ambient AuditScope & Hierarchies)");
-            Console.WriteLine(" [5]  Level 5  — Batch Processing (High-Throughput Batching)");
-            Console.WriteLine(" [6]  Level 6  — Error Handling (Fail Semantics & Outcomes)");
-            Console.WriteLine(" [7]  Level 7  — Scalability (Keyset Cursor Pagination)");
-            Console.WriteLine(" [8]  Level 8  — Customization (Custom Providers for Actor, Key & Store)");
-            Console.WriteLine(" [9]  Level 9  — Persistence Providers & OpenTelemetry)");
-            Console.WriteLine(" [10] Level 10 — Enterprise Architecture (HMAC Tamper Detection & GDPR)");
-            Console.WriteLine(" [11] Level 11 — Comprehensive Public API Coverage Verification (100% Gate)");
-            Console.WriteLine(" [A]  Run ALL levels sequentially");
-            Console.WriteLine(" [Q]  Quit");
+            foreach (var level in _levels)
+            {
+                Console.WriteLine($" [{level.LevelNumber,-2}] Level {level.LevelNumber,-2} — {level.Title}");
+            }
+            Console.WriteLine(" [A ] Run ALL levels sequentially");
+            Console.WriteLine(" [Q ] Quit");
             Console.WriteLine(" ─────────────────────────────────────────────────────────────────────────────");
             Console.Write(" Enter an option: ");
 
             var input = Console.ReadLine()?.Trim().ToUpperInvariant();
-
-            if (input == "Q")
+            if (input is null or "Q")
             {
-                break;
+                return 0;
             }
 
             try
             {
-                switch (input)
+                if (input == "A")
                 {
-                    case "0":
-                        Level00_Conceptual.Run();
-                        break;
-                    case "1":
-                        await Level01_QuickStart.RunAsync();
-                        break;
-                    case "2":
-                        await Level02_Configuration.RunAsync();
-                        break;
-                    case "3":
-                        await Level03_RealWorldUseCases.RunAsync();
-                        break;
-                    case "4":
-                        await Level04_AdvancedIntegration.RunAsync();
-                        break;
-                    case "5":
-                        await Level05_BatchProcessing.RunAsync();
-                        break;
-                    case "6":
-                        await Level06_ErrorHandling.RunAsync();
-                        break;
-                    case "7":
-                        await Level07_Scalability.RunAsync();
-                        break;
-                    case "8":
-                        await Level08_Customization.RunAsync();
-                        break;
-                    case "9":
-                        await Level09_Providers.RunAsync();
-                        break;
-                    case "10":
-                        await Level10_EnterpriseArchitecture.RunAsync();
-                        break;
-                    case "11":
-                        await Level11_ComprehensiveApiCoverage.RunAsync();
-                        break;
-                    case "A":
-                        await RunAllLevelsAsync();
-                        break;
-                    default:
-                        Console.WriteLine("Invalid option. Please try again.");
-                        break;
+                    int exitCode = await RunAllLevelsAsync();
+                    if (exitCode != 0)
+                    {
+                        return exitCode;
+                    }
+                }
+                else if (int.TryParse(input, NumberStyles.Integer, CultureInfo.InvariantCulture, out int selected) &&
+                         selected >= 0 &&
+                         selected < _levels.Length)
+                {
+                    await _levels[selected].RunAsync();
+                }
+                else
+                {
+                    Console.WriteLine("Invalid option. Please try again.");
                 }
             }
             catch (Exception ex)
@@ -106,38 +93,49 @@ public static class Program
             }
 
             Console.WriteLine("\nPress ENTER to continue...");
-            Console.ReadLine();
+            if (Console.ReadLine() is null)
+            {
+                return 0;
+            }
         }
     }
 
-    private static async Task RunAllLevelsAsync()
+    private static async Task<int> RunAllLevelsAsync()
     {
         var totalSw = Stopwatch.StartNew();
 
         PrintHeader();
         Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine(" >> RUNNING FULL SHOWCASE SUITE (LEVELS 0 THROUGH 11) <<\n");
+        Console.WriteLine(" >> RUNNING FULL SHOWCASE SUITE (LEVELS 00 THROUGH 11) <<\n");
         Console.ResetColor();
 
-        Level00_Conceptual.Run();
-        await Level01_QuickStart.RunAsync();
-        await Level02_Configuration.RunAsync();
-        await Level03_RealWorldUseCases.RunAsync();
-        await Level04_AdvancedIntegration.RunAsync();
-        await Level05_BatchProcessing.RunAsync();
-        await Level06_ErrorHandling.RunAsync();
-        await Level07_Scalability.RunAsync();
-        await Level08_Customization.RunAsync();
-        await Level09_Providers.RunAsync();
-        await Level10_EnterpriseArchitecture.RunAsync();
-        await Level11_ComprehensiveApiCoverage.RunAsync();
+        try
+        {
+            foreach (var level in _levels)
+            {
+                var levelSw = Stopwatch.StartNew();
+                await level.RunAsync();
+                levelSw.Stop();
+                Console.WriteLine($" [TIMING] Level {level.LevelNumber:D2} ({level.Title}) completed in {levelSw.Elapsed.TotalMilliseconds:F2} ms\n");
+            }
 
-        totalSw.Stop();
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine("================================================================================");
-        Console.WriteLine($" ✓ SHOWCASE SUITE COMPLETED SUCCESSFULLY in {totalSw.Elapsed.TotalMilliseconds:F2} ms");
-        Console.WriteLine("================================================================================\n");
-        Console.ResetColor();
+            totalSw.Stop();
+            Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine("================================================================================");
+            Console.WriteLine($" ✓ SHOWCASE SUITE COMPLETED SUCCESSFULLY in {totalSw.Elapsed.TotalMilliseconds:F2} ms");
+            Console.WriteLine("================================================================================\n");
+            Console.ResetColor();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            totalSw.Stop();
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine($"\n[FATAL] Showcase failed after {totalSw.Elapsed.TotalMilliseconds:F2} ms: {ex.Message}");
+            Console.WriteLine(ex.StackTrace);
+            Console.ResetColor();
+            return 1;
+        }
     }
 
     private static void PrintHeader()

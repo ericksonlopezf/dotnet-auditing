@@ -8,6 +8,7 @@
     <AssemblyName>EricksonLopez.Auditing.AotSmokeTest</AssemblyName>
     <Nullable>enable</Nullable>
     <PublishAot>true</PublishAot>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <IsPackable>false</IsPackable>
@@ -16,8 +17,18 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <TrimmerRootAssembly Include="EricksonLopez.Auditing.Abstractions" />
+    <TrimmerRootAssembly Include="EricksonLopez.Auditing" />
+    <TrimmerRootAssembly Include="EricksonLopez.Auditing.OpenTelemetry" />
+    <TrimmerRootAssembly Include="EricksonLopez.Auditing.Outbox" />
+    <TrimmerRootAssembly Include="EricksonLopez.Auditing.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Abstractions\EricksonLopez.Auditing.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing\EricksonLopez.Auditing.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.OpenTelemetry\EricksonLopez.Auditing.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Outbox\EricksonLopez.Auditing.Outbox.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Testing\EricksonLopez.Auditing.Testing.csproj" />
   </ItemGroup>
 

@@ -14,7 +14,10 @@ public interface IAuditCryptoKeyProvider
     /// </summary>
     /// <param name="subjectId">The identifier of the subject whose data requires encryption.</param>
     /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    /// <returns>A task representing the asynchronous operation. The task result contains a 32-byte cryptographic key for AES-GCM encryption.</returns>
+    /// <returns>
+    /// A <see cref="ValueTask{TResult}"/> representing the asynchronous (or synchronously completed) operation.
+    /// The result contains the 32-byte cryptographic key for AES-GCM encryption.
+    /// </returns>
     ValueTask<byte[]> GetEncryptionKeyAsync(string subjectId, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -22,6 +25,6 @@ public interface IAuditCryptoKeyProvider
     /// </summary>
     /// <param name="subjectId">The identifier of the subject whose key should be destroyed.</param>
     /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-    /// <returns>A task representing the asynchronous operation.</returns>
+    /// <returns>A <see cref="ValueTask"/> representing the asynchronous (or synchronously completed) key-shredding operation.</returns>
     ValueTask ShredKeyAsync(string subjectId, CancellationToken cancellationToken = default);
 }

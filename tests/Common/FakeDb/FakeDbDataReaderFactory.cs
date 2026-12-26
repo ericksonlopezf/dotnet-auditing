@@ -27,6 +27,30 @@ internal static class FakeDbDataReaderFactory
         "CHANGES_JSON", "INTEGRITY_HASH", "PREVIOUS_HASH"
     };
 
+    public static readonly string[] ExtendedStandardColumns = new[]
+    {
+        "Id", "OccurredAt", "TenantId", "Source", "ActorType", "ActorId", "ActorName",
+        "ActionCode", "ResourceType", "ResourceId", "AggregateType", "AggregateId",
+        "Outcome", "ErrorCode", "CorrelationId", "CausationId", "RequestId", "IpAddress", "UserAgent",
+        "IdempotencyKey", "KeyId",
+        "ExecutionPlane", "OrganizationId", "SecurityClassification",
+        "ImpersonatorType", "ImpersonatorId", "ImpersonatorName",
+        "ImpersonationJustification", "ImpersonationTicket", "ImpersonationSessionId",
+        "MetadataJson", "ChangesJson", "IntegrityHash", "PreviousHash"
+    };
+
+    public static readonly string[] ExtendedOracleColumns = new[]
+    {
+        "ID", "OCCURRED_AT", "TENANT_ID", "SOURCE", "ACTOR_TYPE", "ACTOR_ID", "ACTOR_NAME",
+        "ACTION_CODE", "RESOURCE_TYPE", "RESOURCE_ID", "AGGREGATE_TYPE", "AGGREGATE_ID",
+        "OUTCOME", "ERROR_CODE", "CORRELATION_ID", "CAUSATION_ID", "REQUEST_ID", "IP_ADDRESS", "USER_AGENT",
+        "IDEMPOTENCY_KEY", "KEY_ID",
+        "EXECUTION_PLANE", "ORGANIZATION_ID", "SECURITY_CLASSIFICATION",
+        "IMPERSONATOR_TYPE", "IMPERSONATOR_ID", "IMPERSONATOR_NAME",
+        "IMPERSONATION_JUSTIFICATION", "IMPERSONATION_TICKET", "IMPERSONATION_SESSION_ID",
+        "METADATA_JSON", "CHANGES_JSON", "INTEGRITY_HASH", "PREVIOUS_HASH"
+    };
+
     public static FakeDbDataReader Create(params AuditRecord[] records) => Create((IEnumerable<AuditRecord>)records);
 
     public static FakeDbDataReader Create(IEnumerable<AuditRecord> records, bool isStringId = false, bool isStringDate = false)
@@ -35,14 +59,15 @@ internal static class FakeDbDataReaderFactory
         foreach (var r in records)
         {
             object idVal = isStringId ? r.Id.ToString("D") : r.Id;
-            object dateVal = isStringDate ? r.OccurredAt.ToString("O") : r.OccurredAt.UtcDateTime;
+            object dateVal = isStringDate ? r.OccurredAt.ToUniversalTime().ToString("O") : r.OccurredAt.UtcDateTime;
             string? changesJson = SerializeChanges(r.Changes);
+            string? metadataJson = SerializeMetadata(r.Context.Metadata);
 
             rows.Add(new object?[]
             {
                 idVal,
                 dateVal,
-                r.Context.TenantId,
+                r.Context.TenantId.Value,
                 r.Context.Source,
                 (byte)r.Actor.Type,
                 r.Actor.Id,
@@ -59,12 +84,24 @@ internal static class FakeDbDataReaderFactory
                 r.Context.RequestId,
                 r.Context.IpAddress,
                 r.Context.UserAgent,
+                r.Context.IdempotencyKey,
+                r.KeyId,
+                (byte)r.Context.ExecutionPlane,
+                r.Context.OrganizationId,
+                (byte)r.SecurityClassification,
+                r.Impersonation is { } imp ? (byte?)imp.ImpersonatorType : null,
+                r.Impersonation?.ImpersonatorId,
+                r.Impersonation?.ImpersonatorDisplayName,
+                r.Impersonation?.Justification,
+                r.Impersonation?.TicketReference,
+                r.Impersonation?.SessionId,
+                metadataJson,
                 changesJson,
                 r.IntegrityHash,
                 r.PreviousHash
             });
         }
-        return new FakeDbDataReader(StandardColumns, rows);
+        return new FakeDbDataReader(ExtendedStandardColumns, rows);
     }
 
     public static FakeDbDataReader CreateOracle(params AuditRecord[] records) => CreateOracle((IEnumerable<AuditRecord>)records);
@@ -75,12 +112,13 @@ internal static class FakeDbDataReaderFactory
         foreach (var r in records)
         {
             string? changesJson = SerializeChanges(r.Changes);
+            string? metadataJson = SerializeMetadata(r.Context.Metadata);
 
             rows.Add(new object?[]
             {
                 r.Id.ToString("D"),
                 r.OccurredAt.UtcDateTime,
-                r.Context.TenantId,
+                r.Context.TenantId.Value,
                 r.Context.Source,
                 (byte)r.Actor.Type,
                 r.Actor.Id,
@@ -97,12 +135,24 @@ internal static class FakeDbDataReaderFactory
                 r.Context.RequestId,
                 r.Context.IpAddress,
                 r.Context.UserAgent,
+                r.Context.IdempotencyKey,
+                r.KeyId,
+                (byte)r.Context.ExecutionPlane,
+                r.Context.OrganizationId,
+                (byte)r.SecurityClassification,
+                r.Impersonation is { } imp ? (byte?)imp.ImpersonatorType : null,
+                r.Impersonation?.ImpersonatorId,
+                r.Impersonation?.ImpersonatorDisplayName,
+                r.Impersonation?.Justification,
+                r.Impersonation?.TicketReference,
+                r.Impersonation?.SessionId,
+                metadataJson,
                 changesJson,
                 r.IntegrityHash,
                 r.PreviousHash
             });
         }
-        return new FakeDbDataReader(OracleColumns, rows);
+        return new FakeDbDataReader(ExtendedOracleColumns, rows);
     }
 
     public static FakeDbDataReader CreateRaw(string[] columns, List<object?[]> rows)
@@ -152,6 +202,18 @@ internal static class FakeDbDataReaderFactory
             dtos.Add(new FakeChangeDto(c.Field, c.OldValue, c.NewValue, c.IsRedacted));
         }
         return JsonSerializer.Serialize(dtos, FakeDbJsonContext.Default.ListFakeChangeDto);
+    }
+
+    private static string? SerializeMetadata(IReadOnlyDictionary<string, string>? metadata)
+    {
+        if (metadata == null || metadata.Count == 0) return null;
+
+        var dict = new Dictionary<string, string>(metadata.Count, StringComparer.Ordinal);
+        foreach (var kvp in metadata)
+        {
+            dict[kvp.Key] = kvp.Value;
+        }
+        return JsonSerializer.Serialize(dict, FakeDbJsonContext.Default.DictionaryStringString);
     }
 }
 

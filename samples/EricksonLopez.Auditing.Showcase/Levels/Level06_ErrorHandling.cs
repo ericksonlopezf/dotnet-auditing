@@ -1,16 +1,18 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 6 — Error Handling & Failure Policies (Fail Semantics)
-/// </summary>
-public static class Level06_ErrorHandling
+public sealed class Level06_ErrorHandling : ILevel
 {
+    public int LevelNumber => 6;
+    public string Title => "Error Handling (Fail Semantics, Outcomes & Resilience)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -79,7 +81,7 @@ public static class Level06_ErrorHandling
         Console.WriteLine("  database connection strings, or stack traces, preventing forensic information disclosure.\n");
         Console.ResetColor();
 
-        // ── 3. Active Resilient Decorator Enforcement (FailOpen vs Critical Actions) ──
+        // 3. Active Resilient Decorator Enforcement (FailOpen vs Critical Actions)
         Console.WriteLine("3. Active Resilient Decorator Enforcement (ResilientAuditStoreDecorator):");
         var failingStore = new FailingAuditStore();
         var resilientConfig = new AuditConfiguration

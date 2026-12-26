@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0011: Transactional Outbox Pattern and Asynchronous Channel Buffering
 
 ## Status

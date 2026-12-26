@@ -2,7 +2,7 @@
   "stryker-config": {
     "project": "EricksonLopez.Auditing.MySql.csproj",
     "test-projects": [
-      "tests/EricksonLopez.Auditing.MySql.Tests/EricksonLopez.Auditing.MySql.Tests.csproj"
+      "EricksonLopez.Auditing.MySql.Tests/EricksonLopez.Auditing.MySql.Tests.csproj"
     ],
     "mutate": [
       "**/*.cs",

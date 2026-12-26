@@ -14,9 +14,14 @@ public sealed class MongoAuditRecordDocument
     [BsonGuidRepresentation(GuidRepresentation.Standard)]
     public Guid Id { get; set; }
 
-    /// <summary>Gets or sets the timestamp when the action occurred in UTC.</summary>
+    /// <summary>Gets or sets the timestamp when the action occurred in UTC (millisecond precision in BSON DateTime).</summary>
     [BsonElement("occurredAt")]
     public DateTime OccurredAt { get; set; }
+
+    /// <summary>Gets or sets the exact UTC ticks (100-nanosecond precision) when the action occurred, preserving sub-millisecond fidelity.</summary>
+    [BsonElement("occurredAtTicks")]
+    [BsonIgnoreIfDefault]
+    public long OccurredAtTicks { get; set; }
 
     /// <summary>Gets or sets the tenant identifier scoping the audit record.</summary>
     [BsonElement("tenantId")]
@@ -114,4 +119,57 @@ public sealed class MongoAuditRecordDocument
     [BsonElement("previousHash")]
     [BsonIgnoreIfNull]
     public string? PreviousHash { get; set; }
+
+    /// <summary>Gets or sets the optional cryptographic key identifier or version used to compute <see cref="IntegrityHash"/>.</summary>
+    [BsonElement("keyId")]
+    [BsonIgnoreIfNull]
+    public string? KeyId { get; set; }
+
+    /// <summary>Gets or sets the security execution plane code.</summary>
+    [BsonElement("executionPlane")]
+    public byte ExecutionPlane { get; set; }
+
+    /// <summary>Gets or sets the optional sub-tenant organization identifier.</summary>
+    [BsonElement("organizationId")]
+    [BsonIgnoreIfNull]
+    public string? OrganizationId { get; set; }
+
+    /// <summary>Gets or sets the security classification tier code.</summary>
+    [BsonElement("securityClassification")]
+    public byte SecurityClassification { get; set; }
+
+    /// <summary>Gets or sets the optional actor classification code of an impersonating operator.</summary>
+    [BsonElement("impersonatorType")]
+    [BsonIgnoreIfNull]
+    public byte? ImpersonatorType { get; set; }
+
+    /// <summary>Gets or sets the optional identifier of an impersonating operator.</summary>
+    [BsonElement("impersonatorId")]
+    [BsonIgnoreIfNull]
+    public string? ImpersonatorId { get; set; }
+
+    /// <summary>Gets or sets the optional display name of an impersonating operator.</summary>
+    [BsonElement("impersonatorName")]
+    [BsonIgnoreIfNull]
+    public string? ImpersonatorName { get; set; }
+
+    /// <summary>Gets or sets the optional justification for delegated impersonation.</summary>
+    [BsonElement("impersonationJustification")]
+    [BsonIgnoreIfNull]
+    public string? ImpersonationJustification { get; set; }
+
+    /// <summary>Gets or sets the optional authorization ticket reference for delegated impersonation.</summary>
+    [BsonElement("impersonationTicket")]
+    [BsonIgnoreIfNull]
+    public string? ImpersonationTicket { get; set; }
+
+    /// <summary>Gets or sets the optional session identifier for delegated impersonation.</summary>
+    [BsonElement("impersonationSessionId")]
+    [BsonIgnoreIfNull]
+    public string? ImpersonationSessionId { get; set; }
+
+    /// <summary>Gets or sets the optional key/value context metadata dictionary.</summary>
+    [BsonElement("metadata")]
+    [BsonIgnoreIfNull]
+    public Dictionary<string, string>? Metadata { get; set; }
 }

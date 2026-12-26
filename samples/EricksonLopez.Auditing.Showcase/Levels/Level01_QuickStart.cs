@@ -1,16 +1,18 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 1 — Quick Start: Minimal Setup, DI Registration & First Audit Record
-/// </summary>
-public static class Level01_QuickStart
+public sealed class Level01_QuickStart : ILevel
 {
+    public int LevelNumber => 1;
+    public string Title => "Quick Start (Minimal Setup, DI & First Audit Record)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -19,7 +21,7 @@ public static class Level01_QuickStart
         Console.WriteLine("================================================================================\n");
         Console.ResetColor();
 
-        // ── 1. Dependency Injection Setup ────────────────────────────────────────
+        // 1. Dependency Injection Setup
         var services = new ServiceCollection();
         services.AddAuditing()
                 .UseStore<InMemoryAuditStore>();
@@ -30,7 +32,7 @@ public static class Level01_QuickStart
         Console.WriteLine("✓ Auditing services registered in IServiceCollection.");
         Console.WriteLine("✓ Configured store: InMemoryAuditStore (for testing / fast development).\n");
 
-        // ── 2. Construct Canonical AuditRecord ────────────────────────────────────
+        // 2. Construct Canonical AuditRecord
         var correlationId = Guid.NewGuid().ToString("N");
         var record = new AuditRecord
         {
@@ -55,7 +57,7 @@ public static class Level01_QuickStart
             }
         };
 
-        // ── 3. Persist to Store ───────────────────────────────────────────────────
+        // 3. Persist to Store
         await auditStore.AppendAsync(record);
         Console.ForegroundColor = ConsoleColor.Green;
         Console.WriteLine($"✓ Record persisted with UUIDv7 ID: {record.Id}");
@@ -69,7 +71,7 @@ public static class Level01_QuickStart
         Console.WriteLine($"  • CausationId: {record.Context.CausationId}");
         Console.WriteLine($"  • RequestId: {record.Context.RequestId}\n");
 
-        // ── 4. Platform Event via AuditContext.SystemTenantId ────────────────────
+        // 4. Platform Event via AuditContext.SystemTenantId
         Console.WriteLine("4. Platform event without tenant specificity (AuditContext.SystemTenantId):");
         var systemRecord = new AuditRecord
         {
@@ -89,7 +91,7 @@ public static class Level01_QuickStart
         Console.ResetColor();
         Console.WriteLine($"  (AuditContext.SystemTenantId = \"{AuditContext.SystemTenantId}\")\n");
 
-        // ── 5. Basic Query ───────────────────────────────────────────────────────
+        // 5. Basic Query
         Console.WriteLine("5. Query by resource type and tenant:");
         var queryResult = await auditStore.QueryAsync(new AuditQuery
         {
@@ -102,7 +104,7 @@ public static class Level01_QuickStart
             Console.WriteLine($"  [{r.OccurredAt:yyyy-MM-dd HH:mm:ss UTC}] {r.Actor.DisplayName} -> {r.Action.Code} on {r.Resource.Type}/{r.Resource.Id} -> {r.Outcome}");
         }
 
-        // ── 6. Query by ActorId ──────────────────────────────────────────────────
+        // 6. Query by ActorId
         Console.WriteLine("\n6. Filter by ActorId (AuditQuery.ActorId):");
         var actorQuery = await auditStore.QueryAsync(new AuditQuery
         {
@@ -111,7 +113,7 @@ public static class Level01_QuickStart
         });
         Console.WriteLine($"✓ {actorQuery.Records.Count} record(s) from actor 'usr-9872'.");
 
-        // ── 7. Query by Temporal Range ───────────────────────────────────────────
+        // 7. Query by Temporal Range
         Console.WriteLine("\n7. Filter by temporal range (AuditQuery.From / AuditQuery.To):");
         var rangeQuery = await auditStore.QueryAsync(new AuditQuery
         {
@@ -121,7 +123,7 @@ public static class Level01_QuickStart
         });
         Console.WriteLine($"✓ {rangeQuery.Records.Count} record(s) in the last 5 minutes window.");
 
-        // ── 8. Query by CorrelationId ────────────────────────────────────────────
+        // 8. Query by CorrelationId
         Console.WriteLine("\n8. Filter by CorrelationId (AuditQuery.CorrelationId):");
         var correlQuery = await auditStore.QueryAsync(new AuditQuery
         {

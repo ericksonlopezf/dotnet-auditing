@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 namespace EricksonLopez.Auditing.SqlServer;
 
 [JsonSerializable(typeof(List<AuditChangeDto>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [ExcludeFromCodeCoverage]
 internal sealed partial class AuditJsonContext : JsonSerializerContext { }

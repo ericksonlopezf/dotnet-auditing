@@ -1,0 +1,21 @@
+<!-- Copyright © Erickson Lopez. MIT License. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>EricksonLopez.Auditing.Serilog</AssemblyName>
+    <RootNamespace>EricksonLopez.Auditing.Serilog</RootNamespace>
+    <PackageId>EricksonLopez.Auditing.Serilog</PackageId>
+    <Description>Serilog IDestructuringPolicy adapter for EricksonLopez.Auditing automatically redacting [AuditSensitive], [SensitiveData], [NotLogged], and [Pii] properties during structured log destructuring.</Description>
+    <PackageTags>$(CommonPackageTags);serilog;logging;pii-redaction;destructuring;privacy;gdpr;auditing</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\EricksonLopez.Auditing\EricksonLopez.Auditing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Serilog" />
+  </ItemGroup>
+
+</Project>

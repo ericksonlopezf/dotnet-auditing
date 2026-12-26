@@ -21,7 +21,10 @@ public class AuditDbContext : DbContext
     {
     }
 
-    /// <inheritdoc/>
+    /// <summary>
+    /// Configures the <see cref="AuditRecordEntity"/> schema, column constraints, and indexes on <paramref name="modelBuilder"/>.
+    /// </summary>
+    /// <param name="modelBuilder">The builder being used to construct the model for this context.</param>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyAuditRecordConfiguration();

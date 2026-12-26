@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Anti-Patterns in Audit Logging & Persistence
 
 This document identifies anti-patterns in audit logging, security compliance, and persistence design, explaining why they are prohibited in `EricksonLopez.Auditing` and how to resolve them.
@@ -22,10 +21,17 @@ Audit logs are strictly **append-only and immutable**. Any status change or comp
 
 ```csharp
 // GOOD: Record a new compensatory audit event
-await auditScope.RecordAsync(new AuditEvent(
-    action: "Order.StatusArchived",
-    entityId: orderId,
-    metadata: new { PriorAuditId = priorAuditId }));
+var record = new AuditRecord
+{
+    Id = AuditId.NewId(),
+    OccurredAt = DateTimeOffset.UtcNow,
+    Actor = actorProvider.GetCurrentActor(),
+    Action = new AuditAction("Order.StatusArchived"),
+    Resource = new AuditResource("Order", orderId),
+    Outcome = AuditOutcome.Success,
+    Context = new AuditContext(tenantId, "OrderService", CorrelationId: priorAuditId.ToString())
+};
+await auditStore.AppendAsync(record, cancellationToken);
 ```
 
 ---
@@ -42,12 +48,21 @@ await auditScope.RecordAsync("User.Login", payload);
 ```
 
 ### ✅ Correct Pattern
-Always process payloads through the `IAuditSensitivityPipeline` or annotate models with `[SensitiveData]` / `[Redact]` attributes.
+Always sanitize records through `IAuditSensitivityPipeline.SanitizeAsync`, apply `AuditChange.Redacted()` or `GlobalFieldDenylist` rules, and annotate Serilog log DTOs with `[AuditSensitive]` (or `[SensitiveData]` / `[NotLogged]` / `[Pii]`):
 
 ```csharp
-// GOOD: Redaction pipeline automatically masks PII before persistence
-var sanitizedPayload = await sensitivityPipeline.ProcessAsync(userLoginRequest);
-await auditScope.RecordAsync("User.Login", sanitizedPayload);
+// GOOD: Redaction pipeline removes/redacts denylisted fields before persistence
+var rawRecord = AuditRecordBuilder.Create()
+    .WithTenant(tenantId)
+    .WithActor(AuditActorType.User, userId)
+    .WithAction(AuditAction.Login)
+    .WithResource("Session", sessionId)
+    .AddChange("Password", null, rawPassword) // Filtered by GlobalFieldDenylist
+    .AddRedactedChange("MfaRecoveryCode")     // Stored with IsRedacted = true, null values
+    .Build();
+
+var sanitizedRecord = await sensitivityPipeline.SanitizeAsync(rawRecord, cancellationToken);
+await auditStore.AppendAsync(sanitizedRecord, cancellationToken);
 ```
 
 ---
@@ -58,7 +73,7 @@ await auditScope.RecordAsync("User.Login", sanitizedPayload);
 Directly inserting raw SQL rows into the database table without calculating the HMAC-SHA256 signature and linking the previous record's hash.
 
 ### ✅ Correct Pattern
-Always route persistence through `IAuditStore`. The provider calculates the deterministic signature across monotonic fields (`Id`, `TenantId`, `Timestamp`, `ActorId`, `PayloadHash`, `PreviousRecordHash`), guaranteeing cryptographic tamper-evidence.
+Always route persistence through `IAuditStore` (wrapped with `IntegrityAuditStoreDecorator` via `EnableIntegrityChain()`). `HmacAuditIntegrityService` calculates a deterministic length-prefixed signature across all canonical fields (`Id`, `OccurredAtMs`, `TenantId`, `Source`, `Actor`, `Action`, `Resource`, `Outcome`, `Context`, `PreviousHash`, sorted `Changes`, and optional `sec1#` / `key1#` blocks), guaranteeing cryptographic tamper-evidence.
 
 ---
 

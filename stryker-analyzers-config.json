@@ -2,7 +2,7 @@
   "stryker-config": {
     "project": "EricksonLopez.Auditing.Analyzers.csproj",
     "test-projects": [
-      "tests/EricksonLopez.Auditing.Analyzers.Tests/EricksonLopez.Auditing.Analyzers.Tests.csproj"
+      "EricksonLopez.Auditing.Analyzers.Tests/EricksonLopez.Auditing.Analyzers.Tests.csproj"
     ],
     "mutate": [
       "**/*.cs",
@@ -24,13 +24,7 @@
     ],
     "ignore-methods": [
       "ConfigureAwait",
-      "Dispose",
-      "EnableConcurrentExecution",
-      "ConfigureGeneratedCodeAnalysis"
-    ],
-    "ignore-mutations": [
-      "String",
-      "Initializer"
+      "Dispose"
     ],
     "concurrency": 2
   }

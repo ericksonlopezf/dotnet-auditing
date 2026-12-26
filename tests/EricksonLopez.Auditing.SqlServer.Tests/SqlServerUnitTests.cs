@@ -342,8 +342,8 @@ public sealed class SqlServerUnitTests
         queryCmd.CommandText.Should().Contain("OFFSET 0 ROWS FETCH NEXT 51 ROWS ONLY");
 
         queryCmd.Parameters["TenantId"].Value.Should().Be("tenant-filter");
-        queryCmd.Parameters["MinDate"].Value.Should().Be(now.AddHours(-2).UtcDateTime);
-        queryCmd.Parameters["MaxDate"].Value.Should().Be(now.UtcDateTime);
+        queryCmd.Parameters["MinDate"].Value.Should().Be(now.AddHours(-2).ToUniversalTime());
+        queryCmd.Parameters["MaxDate"].Value.Should().Be(now.ToUniversalTime());
         queryCmd.Parameters["ActorId"].Value.Should().Be("actor-123");
         queryCmd.Parameters["ActionCode"].Value.Should().Be("Update");
         queryCmd.Parameters["ResourceType"].Value.Should().Be("Document");
@@ -520,16 +520,22 @@ public sealed class SqlServerUnitTests
         result.FirstFailedRecordId.Should().BeNull();
         result.FailureReason.Should().BeNull();
 
-        fakeConn.ExecutedCommands.Should().HaveCount(2);
+        fakeConn.ExecutedCommands.Should().HaveCount(4);
         var rlsCmd = fakeConn.ExecutedCommands[0];
         rlsCmd.CommandText.Should().Contain("sp_set_session_context");
         rlsCmd.Parameters["TenantId"].Value.Should().Be(tenant);
 
-        var queryCmd = fakeConn.ExecutedCommands[1];
+        var predecessorCmd = fakeConn.ExecutedCommands[1];
+        predecessorCmd.CommandText.Should().Contain("SELECT TOP 1 [integrity_hash]");
+
+        var queryCmd = fakeConn.ExecutedCommands[2];
         queryCmd.CommandText.Should().Contain("SELECT [id] AS [Id]");
         queryCmd.Parameters["TenantId"].Value.Should().Be(tenant);
-        queryCmd.Parameters["From"].Value.Should().Be(from.UtcDateTime);
-        queryCmd.Parameters["To"].Value.Should().Be(until.UtcDateTime);
+        queryCmd.Parameters["From"].Value.Should().Be(from.ToUniversalTime());
+        queryCmd.Parameters["To"].Value.Should().Be(until.ToUniversalTime());
+
+        var clearCmd = fakeConn.ExecutedCommands[3];
+        clearCmd.CommandText.Should().Contain("@value=NULL");
     }
 
     [Fact]
@@ -677,13 +683,13 @@ public sealed class SqlServerUnitTests
         await store.QueryAsync(new AuditQuery { TenantId = "tenant-nulls", From = null, To = null });
 
         var queryCmd = fakeConn.ExecutedCommands[1];
-        queryCmd.Parameters["MinDate"].Value.Should().Be(DateTimeOffset.UnixEpoch.UtcDateTime);
+        queryCmd.Parameters["MinDate"].Value.Should().Be(DateTimeOffset.UnixEpoch);
         queryCmd.CommandText.Should().NotContain("occurred_at <= @MaxDate");
         queryCmd.Parameters.Contains("MaxDate").Should().BeFalse();
     }
 
     [Fact]
-    public async Task Verifier_VerifyChainAsync_SubchainWithPreviousHash_Succeeds()
+    public async Task Verifier_VerifyChainAsync_SubchainWithMatchingPredecessor_Succeeds_AndMissingGenesisFailsTV05()
     {
         var fakeConn = new FakeDbConnection();
         var verifier = new SqlServerAuditIntegrityVerifier(new SqlServerAuditStoreOptions { ConnectionFactory = () => fakeConn }, _hmac);
@@ -693,12 +699,77 @@ public sealed class SqlServerUnitTests
         var hash = _hmac.ComputeHash(r, "prior-hash-from-older-record");
         var rSub = r with { IntegrityHash = hash, PreviousHash = "prior-hash-from-older-record" };
 
+        // TV-05: Missing predecessor (e.g., genesis deleted) must fail on count == 1
         fakeConn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(rSub));
+        var missingGenesisResult = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        missingGenesisResult.IsValid.Should().BeFalse();
+        missingGenesisResult.FirstFailedRecordId.Should().Be(rSub.Id);
 
-        var result = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        // Partial window with valid predecessor before 'from' succeeds
+        fakeConn.ScalarResults.Enqueue("prior-hash-from-older-record");
+        fakeConn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(rSub));
+        var validSubwindowResult = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        validSubwindowResult.IsValid.Should().BeTrue();
+        validSubwindowResult.VerifiedCount.Should().Be(1);
+    }
 
+    [Fact]
+    public void Extensions_AppliesDecoratorsAndRegistersVerifierAndTransactionalStore()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, TestAuditIntegrityProvider>();
+        services.AddAuditing(c => c.EnableIntegrityChain = true)
+            .UseSqlServer(o => o.ConnectionFactory = () => new FakeDbConnection());
+
+        var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.Should().BeAssignableTo<ITransactionalAuditStore>();
+        store.GetType().Name.Should().Contain("IntegrityAuditStoreDecorator");
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<SqlServerAuditIntegrityVerifier>();
+        sp.GetRequiredService<ITransactionalAuditStore>().Should().BeSameAs(store);
+    }
+
+    [Fact]
+    public async Task Store_And_Verifier_ClearsSessionContext_PreservesExtendedFields_And_EnforcesUuidV7Order()
+    {
+        var conn = new FakeDbConnection();
+        var options = new SqlServerAuditStoreOptions { ConnectionFactory = () => conn };
+        var store = new SqlServerAuditStore(options);
+
+        // Invalid non-null continuation token throws ArgumentException
+        var badCursorAct = () => store.QueryAsync(new AuditQuery { TenantId = "t1", ContinuationToken = "bad-token" }).AsTask();
+        await badCursorAct.Should().ThrowAsync<ArgumentException>();
+
+        // Enlisted transaction saves and restores SESSION_CONTEXT without committing caller tx
+        conn.Open();
+        using var tx = conn.BeginTransaction();
+        conn.ScalarResults.Enqueue("prev-tenant");
+        var extRecord = AuditRecordBuilder.Create()
+            .WithTenant("t-ext")
+            .WithActor(AuditActorType.User, "target-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-1")
+            .WithSupportImpersonation("sup-1", "T-1", "Helpdesk", "sess-1")
+            .WithIdempotencyKey("idem-sql")
+            .WithMetadata("Env", "Prod")
+            .AddChange("Secret", "ENC:v1:1", "ENC:v1:2", isRedacted: true)
+            .Build() with
+        { KeyId = "v1" };
+        await store.AppendAsync(extRecord, conn, tx);
+        ((FakeDbTransaction)tx).Committed.Should().BeFalse();
+        conn.ExecutedCommands[^1].Parameters["TenantId"].Value.Should().Be("prev-tenant");
+
+        // Verifier preserves IdempotencyKey, KeyId, 002 fields, redacted changes, and clears SESSION_CONTEXT
+        var verifier = new SqlServerAuditIntegrityVerifier(options, _hmac);
+        var hash = _hmac.ComputeHash(extRecord, null);
+        var signed = extRecord with { IntegrityHash = hash, PreviousHash = null };
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(signed));
+
+        var result = await verifier.VerifyChainAsync("t-ext", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
         result.IsValid.Should().BeTrue();
         result.VerifiedCount.Should().Be(1);
+        conn.ExecutedCommands.Should().Contain(c => c.CommandText.Contains("UPPER(CONVERT(CHAR(36), [id]))"));
+        conn.ExecutedCommands[^1].CommandText.Should().Contain("@value=NULL");
     }
 
     [Fact]

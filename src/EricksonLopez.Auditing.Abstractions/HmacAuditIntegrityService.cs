@@ -8,6 +8,11 @@ using System.Text;
 namespace EricksonLopez.Auditing;
 
 /// <summary>Provides computation and verification of HMAC-SHA256 integrity hashes for cryptographic chaining of audit records.</summary>
+/// <remarks>
+/// Canonicalization binds <see cref="AuditRecord.OccurredAt"/> at millisecond precision (<c>ToUnixTimeMilliseconds()</c>)
+/// to maintain deterministic cross-engine verification parity across persistence providers (including 1 ms BSON DateTime in MongoDB
+/// and SQL datetime types). Sub-millisecond cursor precision is preserved separately in <see cref="AuditCursorToken"/>.
+/// </remarks>
 public sealed class HmacAuditIntegrityService
 {
     private readonly IAuditIntegrityProvider _keyProvider;
@@ -16,22 +21,94 @@ public sealed class HmacAuditIntegrityService
     /// <summary>Initializes a new instance of the <see cref="HmacAuditIntegrityService"/> class.</summary>
     /// <param name="keyProvider">The cryptographic key provider for tenant integrity keys.</param>
     /// <param name="hashAlgorithm">The cryptographic hash algorithm used for integrity signatures.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="keyProvider"/> or <paramref name="hashAlgorithm"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="keyProvider"/> or <paramref name="hashAlgorithm"/> is <see langword="null"/>.</exception>
     public HmacAuditIntegrityService(IAuditIntegrityProvider keyProvider, IAuditHashAlgorithm hashAlgorithm)
     {
         _keyProvider = keyProvider ?? throw new ArgumentNullException(nameof(keyProvider));
         _hashAlgorithm = hashAlgorithm ?? throw new ArgumentNullException(nameof(hashAlgorithm));
     }
 
+    /// <summary>Gets the cryptographic integrity key provider used by this service.</summary>
+    public IAuditIntegrityProvider KeyProvider => _keyProvider;
+
     /// <summary>Computes the HMAC-SHA256 hash for an audit record, incorporating the preceding record hash.</summary>
     /// <param name="record">The audit record to hash.</param>
     /// <param name="previousHash">The hash of the preceding record in the tenant chain, or <see langword="null"/> for the initial record.</param>
     /// <returns>The lowercase hexadecimal HMAC-SHA256 digest string.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="record"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="record"/> is <see langword="null"/>.</exception>
     public string ComputeHash(AuditRecord record, string? previousHash)
     {
         ArgumentNullException.ThrowIfNull(record);
 
+        int digestLength = _hashAlgorithm.HashLengthInBytes;
+        byte[]? rentedDigest = digestLength > 128 ? System.Buffers.ArrayPool<byte>.Shared.Rent(digestLength) : null;
+        Span<byte> hash = rentedDigest is not null ? rentedDigest.AsSpan(0, digestLength) : stackalloc byte[128];
+        hash = hash.Slice(0, digestLength);
+        try
+        {
+            ComputeDigest(record, previousHash, hash);
+            return Convert.ToHexStringLower(hash);
+        }
+        finally
+        {
+            // Stryker disable once Statement : Equivalent mutation - stackalloc span is local to stack frame and unobservable in safe managed execution; pooled arrays are cleared by ArrayPool.Return(..., clearArray: true)
+            hash.Clear();
+            if (rentedDigest is not null)
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(rentedDigest, clearArray: true);
+            }
+        }
+    }
+
+    /// <summary>Determines whether the integrity hash of a stored audit record matches its recomputed value.</summary>
+    /// <param name="record">The audit record whose integrity is to be verified.</param>
+    /// <returns><see langword="true"/> if the integrity hash is valid and matches; otherwise, <see langword="false"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="record"/> is <see langword="null"/>.</exception>
+    public bool Verify(AuditRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        int digestLength = _hashAlgorithm.HashLengthInBytes;
+        if (string.IsNullOrEmpty(record.IntegrityHash) || record.IntegrityHash.Length != digestLength * 2)
+        {
+            return false;
+        }
+
+        byte[]? rentedExpected = digestLength > 128 ? System.Buffers.ArrayPool<byte>.Shared.Rent(digestLength) : null;
+        byte[]? rentedActual = digestLength > 128 ? System.Buffers.ArrayPool<byte>.Shared.Rent(digestLength) : null;
+        Span<byte> expectedDigest = rentedExpected is not null ? rentedExpected.AsSpan(0, digestLength) : stackalloc byte[128];
+        expectedDigest = expectedDigest.Slice(0, digestLength);
+        Span<byte> actualDigest = rentedActual is not null ? rentedActual.AsSpan(0, digestLength) : stackalloc byte[128];
+        actualDigest = actualDigest.Slice(0, digestLength);
+        try
+        {
+            if (!TryDecodeHex(record.IntegrityHash, actualDigest))
+            {
+                return false;
+            }
+
+            ComputeDigest(record, record.PreviousHash, expectedDigest);
+            return CryptographicOperations.FixedTimeEquals(expectedDigest, actualDigest);
+        }
+        finally
+        {
+            // Stryker disable once Statement : Equivalent mutation - stackalloc span is local to stack frame and unobservable in safe managed execution; pooled arrays are cleared by ArrayPool.Return(..., clearArray: true)
+            expectedDigest.Clear();
+            // Stryker disable once Statement : Equivalent mutation - stackalloc span is local to stack frame and unobservable in safe managed execution; pooled arrays are cleared by ArrayPool.Return(..., clearArray: true)
+            actualDigest.Clear();
+            if (rentedExpected is not null)
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(rentedExpected, clearArray: true);
+            }
+            if (rentedActual is not null)
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(rentedActual, clearArray: true);
+            }
+        }
+    }
+
+    private void ComputeDigest(AuditRecord record, string? previousHash, Span<byte> destination)
+    {
         Span<char> initialCharSpan = stackalloc char[512];
         var charBuffer = new CharBuffer(initialCharSpan);
         try
@@ -40,8 +117,7 @@ public sealed class HmacAuditIntegrityService
             var canonicalChars = charBuffer.AsSpan();
 
             int maxByteCount = Encoding.UTF8.GetMaxByteCount(canonicalChars.Length);
-            // Stryker disable once all : Equivalent mutation - renting buffer when maxByteCount <= 1024 produces identical hash
-            byte[]? byteBuffer = maxByteCount > 1024
+            byte[]? byteBuffer = maxByteCount > 1023
                 ? System.Buffers.ArrayPool<byte>.Shared.Rent(maxByteCount)
                 : null;
             Span<byte> utf8Span = byteBuffer != null
@@ -53,56 +129,54 @@ public sealed class HmacAuditIntegrityService
                 int byteCount = Encoding.UTF8.GetBytes(canonicalChars, utf8Span);
                 var canonicalBytes = utf8Span.Slice(0, byteCount);
 
-                var key = _keyProvider.GetCurrentKey(record.Context.TenantId.Value);
+                var key = string.IsNullOrWhiteSpace(record.KeyId)
+                    ? _keyProvider.GetCurrentKey(record.Context.TenantId)
+                    : _keyProvider.GetKey(record.Context.TenantId, record.KeyId);
 
-                Span<byte> hash = stackalloc byte[_hashAlgorithm.HashLengthInBytes];
-                _hashAlgorithm.ComputeHash(canonicalBytes, key.Span, hash);
-#if NET9_0_OR_GREATER
-                return Convert.ToHexStringLower(hash);
-#else
-                return string.Create(hash.Length * 2, hash.ToArray(), (chars, bytes) =>
-                {
-                    const string hexAlphabet = "0123456789abcdef";
-                    for (int i = 0; i < bytes.Length; i++)
-                    {
-                        chars[i * 2] = hexAlphabet[bytes[i] >> 4];
-                        chars[i * 2 + 1] = hexAlphabet[bytes[i] & 0xF];
-                    }
-                });
-#endif
+                _hashAlgorithm.ComputeHash(canonicalBytes, key.Span, destination);
             }
-            // Stryker disable once all : Equivalent mutation - buffer pool cleanup in finally does not affect computed hash
             finally
             {
+                // Stryker disable once Statement : Equivalent mutation - stackalloc span is local to stack frame and unobservable in safe managed execution; pooled arrays are cleared by ArrayPool.Return(..., clearArray: true)
+                utf8Span.Clear();
                 if (byteBuffer is not null)
                 {
-                    System.Buffers.ArrayPool<byte>.Shared.Return(byteBuffer);
+                    System.Buffers.ArrayPool<byte>.Shared.Return(byteBuffer, clearArray: true);
                 }
             }
         }
-        // Stryker disable once all : Equivalent mutation - charBuffer disposal in finally does not affect computed hash
         finally
         {
+            // Stryker disable once Statement : Equivalent mutation - stackalloc span is local to stack frame and unobservable in safe managed execution; pooled CharBuffer is cleared in Dispose()
+            initialCharSpan.Clear();
             charBuffer.Dispose();
         }
     }
 
-    /// <summary>Determines whether the integrity hash of a stored audit record matches its recomputed value.</summary>
-    /// <param name="record">The audit record whose integrity is to be verified.</param>
-    /// <returns><see langword="true"/> if the integrity hash is valid and matches; otherwise, <see langword="false"/>.</returns>
-    public bool Verify(AuditRecord record)
+    private static bool TryDecodeHex(ReadOnlySpan<char> hex, Span<byte> destination)
     {
-        if (record.IntegrityHash is null) return false;
+        // Caller Verify guarantees hex.Length == destination.Length * 2
+        for (int i = 0; i < destination.Length; i++)
+        {
+            int hi = ParseHexNibble(hex[i * 2]);
+            int lo = ParseHexNibble(hex[i * 2 + 1]);
+            if (hi < 0 || lo < 0)
+            {
+                return false;
+            }
 
-        var expected = ComputeHash(record, record.PreviousHash);
-        Span<byte> expectedBytes = stackalloc byte[expected.Length];
-        Span<byte> actualBytes = stackalloc byte[record.IntegrityHash.Length];
-        int expCount = Encoding.ASCII.GetBytes(expected, expectedBytes);
-        int actCount = Encoding.ASCII.GetBytes(record.IntegrityHash, actualBytes);
+            destination[i] = (byte)((hi << 4) | lo);
+        }
 
-        if (expCount != actCount) return false;
+        return true;
+    }
 
-        return CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
+    private static int ParseHexNibble(char c)
+    {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
     }
 
     // Canonical byte representation — deterministic, includes all persisted forensic fields
@@ -127,13 +201,26 @@ public sealed class HmacAuditIntegrityService
         buffer.AppendField(record.Context.RequestId);
         buffer.AppendField(record.Context.IpAddress);
         buffer.AppendField(record.Context.UserAgent);
+        buffer.AppendField(record.Context.IdempotencyKey);
         buffer.AppendField(previousHash);
 
-        // Stryker disable once all : Equivalent mutation - when Count is 0, both branches yield '0#'
-        if (record.Changes is { Count: > 0 })
+        if (record.Changes is null || record.Changes.Count == 0)
+        {
+            buffer.Append("0#");
+        }
+        else
         {
             var sorted = new List<AuditChange>(record.Changes);
-            sorted.Sort((a, b) => string.CompareOrdinal(a.Field, b.Field));
+            sorted.Sort(static (a, b) =>
+            {
+                int cmp = string.CompareOrdinal(a.Field, b.Field);
+                if (cmp != 0) return cmp;
+                cmp = a.IsRedacted.CompareTo(b.IsRedacted);
+                if (cmp != 0) return cmp;
+                cmp = string.CompareOrdinal(a.OldValue, b.OldValue);
+                if (cmp != 0) return cmp;
+                return string.CompareOrdinal(a.NewValue, b.NewValue);
+            });
             buffer.Append(sorted.Count);
             buffer.Append('#');
             for (int i = 0; i < sorted.Count; i++)
@@ -146,10 +233,44 @@ public sealed class HmacAuditIntegrityService
                 buffer.Append('|');
             }
         }
-        else
+
+        if (HasExtendedSecurityContext(record))
         {
-            buffer.Append("0#");
+            buffer.Append("sec1#");
+            buffer.AppendField((int)record.Context.ExecutionPlane);
+            buffer.AppendField(record.Context.OrganizationId);
+            buffer.AppendField((int)record.SecurityClassification);
+
+            if (record.Impersonation is { } imp)
+            {
+                buffer.Append('1');
+                buffer.Append('#');
+                buffer.AppendField((int)imp.ImpersonatorType);
+                buffer.AppendField(imp.ImpersonatorId);
+                buffer.AppendField(imp.ImpersonatorDisplayName);
+                buffer.AppendField(imp.Justification);
+                buffer.AppendField(imp.TicketReference);
+                buffer.AppendField(imp.SessionId);
+            }
+            else
+            {
+                buffer.Append("0#");
+            }
         }
+
+        if (!string.IsNullOrWhiteSpace(record.KeyId))
+        {
+            buffer.Append("key1#");
+            buffer.AppendField(record.KeyId);
+        }
+    }
+
+    private static bool HasExtendedSecurityContext(AuditRecord record)
+    {
+        return record.Context.ExecutionPlane != AuditExecutionPlane.Unspecified
+            || record.Context.OrganizationId is not null
+            || record.SecurityClassification != AuditSecurityClassification.Standard
+            || record.Impersonation is not null;
     }
 
     private ref struct CharBuffer
@@ -233,17 +354,16 @@ public sealed class HmacAuditIntegrityService
 
         private void EnsureCapacity(int length)
         {
-            // Stryker disable once Equality : Equivalent mutation - growing at exact capacity boundary does not affect buffer contents
             if (_position + length > _buffer.Length)
             {
-                // Stryker disable once Arithmetic : Equivalent mutation - geometric growth factor does not affect canonical buffer contents
-                int newCap = Math.Max(_buffer.Length * 2, _position + length);
+                int required = _position + length;
+                // Stryker disable once Arithmetic : Equivalent mutation - _buffer.Length is always 2^k >= 512 and required > 2^k, so Math.Max(2^(k+1), required) and Math.Max(2^(k-1), required) always map to the same ArrayPool<char>.Shared power-of-2 bucket
+                int newCap = Math.Max(_buffer.Length * 2, required);
                 var newBuffer = System.Buffers.ArrayPool<char>.Shared.Rent(newCap);
                 _buffer.Slice(0, _position).CopyTo(newBuffer);
-                // Stryker disable once all : Equivalent mutation - pool cleanup of old buffer does not affect contents
                 if (_rentedBuffer != null)
                 {
-                    System.Buffers.ArrayPool<char>.Shared.Return(_rentedBuffer);
+                    System.Buffers.ArrayPool<char>.Shared.Return(_rentedBuffer, clearArray: true);
                 }
                 _rentedBuffer = newBuffer;
                 _buffer = newBuffer;
@@ -252,15 +372,13 @@ public sealed class HmacAuditIntegrityService
 
         public ReadOnlySpan<char> AsSpan() => _buffer.Slice(0, _position);
 
-        // Stryker disable once all : Equivalent mutation - pool cleanup on dispose does not affect computed hash
         public void Dispose()
         {
             if (_rentedBuffer != null)
             {
-                System.Buffers.ArrayPool<char>.Shared.Return(_rentedBuffer);
+                System.Buffers.ArrayPool<char>.Shared.Return(_rentedBuffer, clearArray: true);
                 _rentedBuffer = null;
             }
         }
     }
 }
-

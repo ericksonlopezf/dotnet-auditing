@@ -2,7 +2,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -24,6 +24,7 @@
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
     <PackageReference Include="coverlet.collector">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -40,6 +41,8 @@
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.MySql\EricksonLopez.Auditing.MySql.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Oracle\EricksonLopez.Auditing.Oracle.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.MongoDb\EricksonLopez.Auditing.MongoDb.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Dapper\EricksonLopez.Auditing.Dapper.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.EntityFrameworkCore\EricksonLopez.Auditing.EntityFrameworkCore.csproj" />
   </ItemGroup>
 
 </Project>

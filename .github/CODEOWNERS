@@ -26,8 +26,9 @@ Directory.Packages.props @ericksonlopezf
 /src/EricksonLopez.Auditing.AzureKeyVault/ @ericksonlopezf
 /src/EricksonLopez.Auditing.Outbox/ @ericksonlopezf
 
-# Observability
+# Observability & Logging
 /src/EricksonLopez.Auditing.OpenTelemetry/ @ericksonlopezf
+/src/EricksonLopez.Auditing.Serilog/ @ericksonlopezf
 
 # Tests, Benchmarks, Samples, and Documentation
 /tests/ @ericksonlopezf

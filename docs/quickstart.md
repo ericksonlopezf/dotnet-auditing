@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Quick Start Guide: EricksonLopez.Auditing
 
 Get up and running with **`EricksonLopez.Auditing`** in under 5 minutes.

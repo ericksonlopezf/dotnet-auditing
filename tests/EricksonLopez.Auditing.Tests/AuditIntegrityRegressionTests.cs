@@ -12,15 +12,14 @@ using Xunit;
 namespace EricksonLopez.Auditing.Tests;
 
 /// <summary>
-/// Regression test suite covering all security, concurrency, and architecture findings
-/// from the Mega-Audit.
+/// Regression test suite covering security, concurrency, and architecture integrity invariants.
 /// </summary>
-public sealed class MegaAuditRegressionTests
+public sealed class AuditIntegrityRegressionTests
 {
     private static HmacAuditIntegrityService BuildHmacService() =>
         new(new TestAuditIntegrityProvider(new byte[32]), new HmacSha256AuditHashAlgorithm());
 
-    // ── SEC-01: Cryptographic Integrity of Missing Forensic Fields ───────────
+    // SEC-01: Cryptographic Integrity of Missing Forensic Fields
 
     [Fact]
     public void SEC01_TamperingSource_InvalidatesHmac()
@@ -94,7 +93,7 @@ public sealed class MegaAuditRegressionTests
         svc.Verify(tampered).Should().BeFalse();
     }
 
-    // ── CON-02: Thread-Safe AuditScope Metadata Under High Concurrency ───────
+    // CON-02: Thread-Safe AuditScope Metadata Under High Concurrency
 
     [Fact]
     public async Task CON02_ConcurrentWithMetadata_DoesNotCorruptStateOrThrow()
@@ -123,7 +122,7 @@ public sealed class MegaAuditRegressionTests
         }
     }
 
-    // ── SEC-05: SQL Identifier Injection Rejection ───────────────────────────
+    // SEC-05: SQL Identifier Injection Rejection
 
     [Theory]
     [InlineData("audit; DROP TABLE audit_records;--")]
@@ -150,7 +149,7 @@ public sealed class MegaAuditRegressionTests
         regex.IsMatch(validIdentifier).Should().BeTrue();
     }
 
-    // ── PRV-01: Privacy IP Anonymization ─────────────────────────────────────
+    // PRV-01: Privacy IP Anonymization
 
     [Fact]
     public void PRV01_AnonymizeIp_MasksIPv4LastOctet()
@@ -175,7 +174,7 @@ public sealed class MegaAuditRegressionTests
         AuditContext.AnonymizeIp("not-an-ip").Should().BeNull();
     }
 
-    // ── DOC-01: High-Throughput Buffered Channel Decorator ────────────────────
+    // DOC-01: High-Throughput Buffered Channel Decorator
 
     [Fact]
     public async Task DOC01_BufferedAuditStoreDecorator_BatchesAndDrainsCorrectly()
@@ -206,7 +205,7 @@ public sealed class MegaAuditRegressionTests
         mockStore.GetAllRecords().Count.Should().Be(25);
     }
 
-    // ── SEC-06: Salted Hashing Support ─────────────────────────────────────────
+    // SEC-06: Salted Hashing Support
 
     [Fact]
     public void SEC06_HashValue_WithSalt_ProducesDifferentDigestThanUnsalted()
@@ -231,7 +230,7 @@ public sealed class MegaAuditRegressionTests
         hash1.Should().Be(hash2);
     }
 
-    // ── InMemory store helper for tests ──────────────────────────────────────
+    // InMemory store helper for tests
 
     private sealed class InMemoryAuditStore : IAuditStore
     {

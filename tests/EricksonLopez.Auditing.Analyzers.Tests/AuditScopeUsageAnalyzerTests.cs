@@ -17,6 +17,7 @@ namespace EricksonLopez.Auditing
     public sealed class AuditScope : System.IDisposable
     {
         public static AuditScope Begin() => new AuditScope();
+        public AuditScope WithCorrelationId(string id) => this;
         public static void OtherMethod() { }
         public void Dispose() { }
     }
@@ -65,7 +66,7 @@ namespace TestApp
     }
 
     [Fact]
-    public async Task AnalyzeNode_AuditScopeBeginInArrowExpression_EmitsWarningDiagnostic()
+    public async Task AnalyzeNode_AuditScopeBeginInArrowExpression_DoesNotEmitDiagnostic()
     {
         var testCode = @"
 using EricksonLopez.Auditing;
@@ -74,7 +75,97 @@ namespace TestApp
 {
     public class SampleClass
     {
-        public AuditScope GetScope() => {|#0:AuditScope.Begin()|};
+        public AuditScope GetScope() => AuditScope.Begin();
+    }
+}
+" + _auditScopeStub;
+
+        await CSharpAnalyzerVerifier<AuditScopeUsageAnalyzer, DefaultVerifier>.VerifyAnalyzerAsync(testCode);
+    }
+
+    [Fact]
+    public async Task AnalyzeNode_AuditScopeBeginInReturnStatement_DoesNotEmitDiagnostic()
+    {
+        var testCode = @"
+using EricksonLopez.Auditing;
+
+namespace TestApp
+{
+    public class SampleClass
+    {
+        public AuditScope GetScope()
+        {
+            return AuditScope.Begin();
+        }
+    }
+}
+" + _auditScopeStub;
+
+        await CSharpAnalyzerVerifier<AuditScopeUsageAnalyzer, DefaultVerifier>.VerifyAnalyzerAsync(testCode);
+    }
+
+    [Fact]
+    public async Task AnalyzeNode_AuditScopeBeginInUsingTernaryAndFieldAssignment_DoesNotEmitDiagnostic()
+    {
+        var testCode = @"
+using System;
+using EricksonLopez.Auditing;
+
+namespace TestApp
+{
+    public class SampleClass : IDisposable
+    {
+        private AuditScope? _field;
+
+        public void ConditionalUsing(bool flag)
+        {
+            using var scope = flag ? AuditScope.Begin() : AuditScope.Begin();
+        }
+
+        public void FieldAssignment()
+        {
+            _field = AuditScope.Begin();
+        }
+
+        public void TryFinallyDispose()
+        {
+            var scope = AuditScope.Begin();
+            try
+            {
+                _ = scope;
+            }
+            finally
+            {
+                scope.Dispose();
+            }
+        }
+
+        public void Dispose() => _field?.Dispose();
+    }
+}
+" + _auditScopeStub;
+
+        await CSharpAnalyzerVerifier<AuditScopeUsageAnalyzer, DefaultVerifier>.VerifyAnalyzerAsync(testCode);
+    }
+
+    [Fact]
+    public async Task AnalyzeNode_AuditScopeDisposeOnlyInIfBranch_EmitsWarningDiagnostic()
+    {
+        var testCode = @"
+using EricksonLopez.Auditing;
+
+namespace TestApp
+{
+    public class SampleClass
+    {
+        public void Run(bool flag)
+        {
+            var scope = {|#0:AuditScope.Begin()|};
+            if (flag)
+            {
+                scope.Dispose();
+            }
+        }
     }
 }
 " + _auditScopeStub;
@@ -87,18 +178,20 @@ namespace TestApp
     }
 
     [Fact]
-    public async Task AnalyzeNode_AuditScopeBeginInReturnStatement_EmitsWarningDiagnostic()
+    public async Task AnalyzeNode_AuditScopeDisposeInsideLambda_EmitsWarningDiagnostic()
     {
         var testCode = @"
+using System;
 using EricksonLopez.Auditing;
 
 namespace TestApp
 {
     public class SampleClass
     {
-        public AuditScope GetScope()
+        public Action Run()
         {
-            return {|#0:AuditScope.Begin()|};
+            var scope = {|#0:AuditScope.Begin()|};
+            return () => scope.Dispose();
         }
     }
 }
@@ -222,5 +315,78 @@ namespace TestApp
 " + _auditScopeStub;
 
         await CSharpAnalyzerVerifier<AuditScopeUsageAnalyzer, DefaultVerifier>.VerifyAnalyzerAsync(testCode);
+    }
+
+    [Fact]
+    public async Task AnalyzeNode_MutationKillers_UsingExprParensCoalesceYieldArgLocalReassignAndConditionalDispose()
+    {
+        var testCode = @"
+using System;
+using System.Collections.Generic;
+using EricksonLopez.Auditing;
+
+namespace TestApp
+{
+    public class SampleClass
+    {
+        public void DirectUsingExpr()
+        {
+            using (AuditScope.Begin()) { }
+        }
+
+        public void ChainedParensCoalesce(AuditScope? existing)
+        {
+            using var s1 = (AuditScope.Begin().WithCorrelationId(""c1""));
+            using var s2 = existing ?? AuditScope.Begin();
+        }
+
+        public void LocalAssignThenDisposeAndUsingVar()
+        {
+            AuditScope s1;
+            s1 = AuditScope.Begin();
+            s1.Dispose();
+
+            var s2 = AuditScope.Begin();
+            using (s2) { }
+
+            var s3 = AuditScope.Begin();
+            s3?.Dispose();
+        }
+
+        public AuditScope ReturnLocal()
+        {
+            var s = AuditScope.Begin();
+            return s;
+        }
+
+        public IEnumerable<AuditScope> YieldScope()
+        {
+            yield return AuditScope.Begin();
+        }
+
+        public void ArgTransfer() => Consume(AuditScope.Begin());
+        private static void Consume(AuditScope scope) => scope.Dispose();
+
+        public void UnrelatedDisposeDoesNotSatisfyLeak()
+        {
+            var other = AuditScope.Begin();
+            using var s = {|#0:AuditScope.Begin()|}; // wait - use var without using
+            other.Dispose();
+        }
+    }
+}
+" + _auditScopeStub;
+
+        // Replace comment line with clean non-using local so diagnostic location is exact
+        testCode = testCode.Replace(
+            "using var s = {|#0:AuditScope.Begin()|}; // wait - use var without using",
+            "var s = {|#0:AuditScope.Begin()|};",
+            StringComparison.Ordinal);
+
+        var expected = new DiagnosticResult(AuditScopeUsageAnalyzer.DiagnosticId, DiagnosticSeverity.Warning)
+            .WithLocation(0)
+            .WithArguments("Begin");
+
+        await CSharpAnalyzerVerifier<AuditScopeUsageAnalyzer, DefaultVerifier>.VerifyAnalyzerAsync(testCode, expected);
     }
 }

@@ -1,11 +1,10 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Project Governance
 
 This document outlines the governance model for the `EricksonLopez.Auditing` project ecosystem.
 
 ## 🎯 Overview
 
-`EricksonLopez.Auditing` is an open-source project maintained by **Erickson Lopez** and community contributors. The project provides enterprise-grade, immutable, tamper-evident audit logging, cryptographic hash chaining (HMAC-SHA256), PII sensitivity redaction, and decoupled persistence providers for .NET applications.
+`EricksonLopez.Auditing` is an open-source project maintained by **Erickson Lopez** and community contributors. The project provides immutable, tamper-evident audit logging, cryptographic hash chaining (HMAC-SHA256), PII sensitivity redaction, and decoupled persistence providers for .NET applications.
 
 ## 👥 Roles & Responsibilities
 

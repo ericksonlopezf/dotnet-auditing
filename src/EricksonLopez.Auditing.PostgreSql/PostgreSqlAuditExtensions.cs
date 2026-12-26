@@ -1,6 +1,7 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EricksonLopez.Auditing.PostgreSql;
 
@@ -11,7 +12,7 @@ public static class PostgreSqlAuditExtensions
     /// <param name="builder">The audit builder instance being configured.</param>
     /// <param name="configure">A delegate to configure PostgreSQL audit store options.</param>
     /// <returns>The <see cref="IAuditBuilder"/> instance for fluent chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/>.</exception>
     /// <example>
     /// <code>
     /// services.AddAuditing()
@@ -32,10 +33,34 @@ public static class PostgreSqlAuditExtensions
         configure(optionsBuilder.Options);
 
         builder.Services.AddSingleton(optionsBuilder.Options);
-        builder.Services.AddSingleton<IAuditStore, PostgreSqlAuditStore>();
+
+        var returned = builder.UseStore<PostgreSqlAuditStore>();
+        if (returned is null || !HasStoreRegistration(builder.Services))
+        {
+            builder.Services.AddSingleton<IAuditStore, PostgreSqlAuditStore>();
+        }
+
+        builder.Services.TryAddSingleton<IAuditRecordWriter>(sp => sp.GetRequiredService<IAuditStore>());
+        builder.Services.TryAddSingleton<ITransactionalAuditStore>(sp => (ITransactionalAuditStore)sp.GetRequiredService<IAuditStore>());
+        builder.Services.TryAddSingleton<PostgreSqlAuditLogWriter>();
         builder.Services.AddSingleton<PostgreSqlAuditIntegrityVerifier>();
+        builder.Services.TryAddSingleton<IAuditIntegrityVerifier>(sp => sp.GetRequiredService<PostgreSqlAuditIntegrityVerifier>());
 
         return builder;
+    }
+
+    private static bool HasStoreRegistration(IServiceCollection services)
+    {
+        for (int i = services.Count - 1; i >= 0; i--)
+        {
+            var d = services[i];
+            if (d.ServiceType == typeof(IAuditStore) &&
+                (d.ImplementationType == typeof(PostgreSqlAuditStore) || d.ImplementationFactory is not null))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private sealed class PostgreSqlAuditStoreOptionsBuilder

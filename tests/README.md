@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # EricksonLopez.Auditing — Test Suite Documentation
 
 This test suite guarantees the reliability, immutability, multi-tenant isolation, and cryptographic security of `EricksonLopez.Auditing` across all domain abstractions and persistence adapters.
@@ -19,7 +18,8 @@ tests/
 │   └── FakeDbTransaction.cs
 ├── EricksonLopez.Auditing.Abstractions.Tests/          # AuditId, UUIDv7, value objects, SPI contracts
 ├── EricksonLopez.Auditing.Tests/                       # Core engine, AuditScope, HMAC chain, sensitivity pipeline
-├── EricksonLopez.Auditing.Analyzers.Tests/             # Roslyn analyzer & code fix verification tests
+├── EricksonLopez.Auditing.Analyzers.Tests/             # Roslyn analyzer verification tests (AUD001, AUD004)
+├── EricksonLopez.Auditing.Serilog.Tests/               # Serilog destructuring policy unit tests
 ├── EricksonLopez.Auditing.Dapper.Tests/                # Dapper raw SQL adapter unit tests
 ├── EricksonLopez.Auditing.EntityFrameworkCore.Tests/   # EF Core change interception & store unit tests
 ├── EricksonLopez.Auditing.PostgreSql.Tests/            # PostgreSQL provider unit tests (FakeDb)
@@ -38,7 +38,7 @@ tests/
 
 ## 2. Test Execution
 
-### 2.1 Unit Tests (Multi-Target: .NET 8, .NET 9, .NET 10)
+### 2.1 Unit Tests (.NET 10 LTS — `net10.0`)
 
 Unit tests require no external databases or Docker and execute in parallel:
 
@@ -66,7 +66,7 @@ dotnet test tests/EricksonLopez.Auditing.IntegrationTests/EricksonLopez.Auditing
 
 ## 3. Mutation Testing (Stryker.NET)
 
-Assertion quality and test resilience are verified through isolated Stryker.NET matrix execution:
+Assertion quality and test resilience are verified through isolated Stryker.NET matrix execution across all 16 `src/` packages:
 
 ```bash
 # Run Stryker against Core package

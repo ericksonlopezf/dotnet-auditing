@@ -11,6 +11,9 @@ public class SensitivityPipelineBenchmarks
     private AuditSensitivityPipeline _pipeline = null!;
     private List<AuditChange> _changes = null!;
 
+    /// <summary>
+    /// Initializes the audit sensitivity pipeline and prepares candidate changes containing sensitive data.
+    /// </summary>
     [GlobalSetup]
     public void Setup()
     {

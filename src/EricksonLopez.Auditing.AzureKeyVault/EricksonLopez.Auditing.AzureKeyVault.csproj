@@ -2,7 +2,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <Description>Azure Key Vault cryptographic integrity provider for EricksonLopez.Auditing. Enables dynamic HMAC audit key rotation and secure per-tenant key management.</Description>
     <PackageTags>$(CommonPackageTags);azure;azure-key-vault;key-vault;key-rotation;kms;cryptography</PackageTags>

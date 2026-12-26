@@ -20,7 +20,11 @@ public sealed partial class OracleAuditStoreOptions
     public Func<IDbConnection> ConnectionFactory { get; set; } = null!;
 
     /// <summary>Gets or sets the database schema or owner containing the audit table.</summary>
-    /// <exception cref="ArgumentException"><paramref name="value"/> is not a valid SQL identifier</exception>
+    /// <value>
+    /// A valid SQL identifier matching <c>^[a-zA-Z_][a-zA-Z0-9_]*$</c>; assigning <see langword="null"/> or white-space clears the schema qualification.
+    /// The default value is <c>AUDIT_USER</c>.
+    /// </value>
+    /// <exception cref="ArgumentException"><paramref name="value"/> is not a valid SQL identifier.</exception>
     public string Schema
     {
         get => _schema;
@@ -39,7 +43,10 @@ public sealed partial class OracleAuditStoreOptions
     }
 
     /// <summary>Gets or sets the table name where audit records are stored.</summary>
-    /// <exception cref="ArgumentException"><paramref name="value"/> is <see langword="null"/>, empty, white space, or not a valid SQL identifier</exception>
+    /// <value>
+    /// A valid non-empty SQL identifier matching <c>^[a-zA-Z_][a-zA-Z0-9_]*$</c>. The default value is <c>AUDIT_RECORDS</c>.
+    /// </value>
+    /// <exception cref="ArgumentException"><paramref name="value"/> is <see langword="null"/>, empty, white space, or not a valid SQL identifier.</exception>
     public string Table
     {
         get => _table;
@@ -51,4 +58,13 @@ public sealed partial class OracleAuditStoreOptions
             _table = value;
         }
     }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether extended multi-plane, organization, security classification, impersonation, metadata, and key identifier columns are persisted and projected.
+    /// </summary>
+    /// <value>
+    /// <see langword="true"/> to persist and query the v3.0.0 extended security schema (<c>002_security_plane_and_impersonation.sql</c>); <see langword="false"/> only when targeting legacy v2.0 tables that have not yet run migration 002.
+    /// The default value is <see langword="true"/>.
+    /// </value>
+    public bool IncludeExtendedSecurityColumns { get; set; } = true;
 }

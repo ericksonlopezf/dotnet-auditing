@@ -15,34 +15,33 @@ public sealed class OracleFixture : IAsyncLifetime
     {
         await Container.StartAsync();
 
-        using var conn = new OracleConnection(Container.GetConnectionString());
+        var appCsb = new OracleConnectionStringBuilder(Container.GetConnectionString());
+        var sysCsb = new OracleConnectionStringBuilder(Container.GetConnectionString())
+        {
+            UserID = "SYS",
+            DBAPrivilege = "SYSDBA"
+        };
+
+        await using (var sysConn = new OracleConnection(sysCsb.ConnectionString))
+        {
+            await sysConn.OpenAsync();
+            await sysConn.ExecuteAsync($"GRANT EXECUTE ON SYS.DBMS_RLS TO {appCsb.UserID}");
+        }
+
+        await using var conn = new OracleConnection(Container.GetConnectionString());
         await conn.OpenAsync();
-        await conn.ExecuteAsync(@"
-            CREATE TABLE AUDIT_RECORDS (
-                id VARCHAR2(36) PRIMARY KEY,
-                occurred_at TIMESTAMP(6) WITH TIME ZONE NOT NULL,
-                tenant_id VARCHAR2(100) NOT NULL,
-                source VARCHAR2(100) NOT NULL,
-                actor_type VARCHAR2(50),
-                actor_id VARCHAR2(100),
-                actor_name VARCHAR2(100),
-                action_code VARCHAR2(100) NOT NULL,
-                resource_type VARCHAR2(100) NOT NULL,
-                resource_id VARCHAR2(100) NOT NULL,
-                aggregate_type VARCHAR2(100),
-                aggregate_id VARCHAR2(100),
-                outcome NUMBER(5) NOT NULL,
-                error_code VARCHAR2(100),
-                correlation_id VARCHAR2(100),
-                causation_id VARCHAR2(100),
-                request_id VARCHAR2(100),
-                ip_address VARCHAR2(45),
-                user_agent VARCHAR2(1000),
-                idempotency_key VARCHAR2(128),
-                changes CLOB,
-                integrity_hash VARCHAR2(100),
-                previous_hash VARCHAR2(100)
-            )");
+
+        foreach (var stmt in MigrationScriptLoader.SplitOracleStatements(
+                     MigrationScriptLoader.Load("EricksonLopez.Auditing.Oracle", "001_initial_schema.sql")))
+        {
+            await conn.ExecuteAsync(stmt);
+        }
+
+        foreach (var stmt in MigrationScriptLoader.SplitOracleStatements(
+                     MigrationScriptLoader.Load("EricksonLopez.Auditing.Oracle", "002_security_plane_and_impersonation.sql")))
+        {
+            await conn.ExecuteAsync(stmt);
+        }
     }
 
     public async Task DisposeAsync()

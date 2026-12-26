@@ -1,6 +1,7 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EricksonLopez.Auditing.Oracle;
 
@@ -11,7 +12,7 @@ public static class OracleAuditExtensions
     /// <param name="builder">The audit builder instance being configured.</param>
     /// <param name="configure">A delegate to configure Oracle audit store options.</param>
     /// <returns>The <see cref="IAuditBuilder"/> instance for fluent chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/>.</exception>
     /// <example>
     /// <code>
     /// services.AddAuditing()
@@ -32,8 +33,14 @@ public static class OracleAuditExtensions
         configure(optionsBuilder.Options);
 
         builder.Services.AddSingleton(optionsBuilder.Options);
-        builder.Services.AddSingleton<IAuditStore, OracleAuditStore>();
+        builder.UseStore<OracleAuditStore>();
+        builder.Services.Replace(ServiceDescriptor.Singleton<IAuditRecordWriter>(
+            sp => sp.GetRequiredService<IAuditStore>()));
+        builder.Services.Replace(ServiceDescriptor.Singleton<ITransactionalAuditStore>(
+            sp => (ITransactionalAuditStore)sp.GetRequiredService<IAuditStore>()));
         builder.Services.AddSingleton<OracleAuditIntegrityVerifier>();
+        builder.Services.TryAddSingleton<IAuditIntegrityVerifier>(
+            sp => sp.GetRequiredService<OracleAuditIntegrityVerifier>());
 
         return builder;
     }

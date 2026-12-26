@@ -1,6 +1,7 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EricksonLopez.Auditing.MySql;
 
@@ -11,7 +12,7 @@ public static class MySqlAuditExtensions
     /// <param name="builder">The audit builder instance being configured.</param>
     /// <param name="configure">A delegate to configure MySQL audit store options.</param>
     /// <returns>The <see cref="IAuditBuilder"/> instance for fluent chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/>.</exception>
     /// <example>
     /// <code>
     /// services.AddAuditing()
@@ -32,10 +33,33 @@ public static class MySqlAuditExtensions
         configure(optionsBuilder.Options);
 
         builder.Services.AddSingleton(optionsBuilder.Options);
-        builder.Services.AddSingleton<IAuditStore, MySqlAuditStore>();
+
+        var returned = builder.UseStore<MySqlAuditStore>();
+        if (returned is null || !HasStoreRegistration(builder.Services))
+        {
+            builder.Services.AddSingleton<IAuditStore, MySqlAuditStore>();
+        }
+
+        builder.Services.TryAddSingleton<IAuditRecordWriter>(sp => sp.GetRequiredService<IAuditStore>());
+        builder.Services.TryAddSingleton<ITransactionalAuditStore>(sp => (ITransactionalAuditStore)sp.GetRequiredService<IAuditStore>());
         builder.Services.AddSingleton<MySqlAuditIntegrityVerifier>();
+        builder.Services.TryAddSingleton<IAuditIntegrityVerifier>(sp => sp.GetRequiredService<MySqlAuditIntegrityVerifier>());
 
         return builder;
+    }
+
+    private static bool HasStoreRegistration(IServiceCollection services)
+    {
+        for (int i = services.Count - 1; i >= 0; i--)
+        {
+            var d = services[i];
+            if (d.ServiceType == typeof(IAuditStore) &&
+                (d.ImplementationType == typeof(MySqlAuditStore) || d.ImplementationFactory is not null))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private sealed class MySqlAuditStoreOptionsBuilder

@@ -1,6 +1,7 @@
 // Copyright © Erickson Lopez. MIT License.
 const fs = require('fs');
 const path = require('path');
+const { evaluatePackageScore } = require('./verify-mutation-gate');
 
 function loadThresholds(configPath = 'stryker-config.json') {
   let thresholds = { high: 100, low: 98, break: 95 };
@@ -70,11 +71,10 @@ function main() {
     }
   }
 
-  const passedGate = score >= thresholds.break && foundReport;
-  let statusLabel = '❌ FAILED';
-  if (score >= thresholds.high) statusLabel = '✅ HIGH';
-  else if (score >= thresholds.low) statusLabel = '🟡 LOW';
-  else if (score >= thresholds.break) statusLabel = '🟠 WARNING';
+  const evalResult = evaluatePackageScore(pkgName, score, thresholds);
+  const effectiveBreak = evalResult.effectiveBreakThreshold;
+  const passedGate = evalResult.passedBreak && foundReport;
+  const statusLabel = foundReport ? evalResult.status : '❌ FAILED';
 
   const sha = process.env.GITHUB_SHA || 'unknown';
   const repo = process.env.GITHUB_REPOSITORY || '';
@@ -92,9 +92,11 @@ function main() {
     total_mutants: total,
     threshold_high: thresholds.high,
     threshold_low: thresholds.low,
-    threshold_break: thresholds.break,
+    threshold_break: effectiveBreak,
+    configured_threshold_break: thresholds.break,
     status: statusLabel,
     passed_break: passedGate,
+    found_report: foundReport,
     run_url: runUrl
   };
 
@@ -114,7 +116,7 @@ function main() {
 | Total Mutants | ${total} |
 | Threshold High | ≥${thresholds.high}% |
 | Threshold Low | ≥${thresholds.low}% |
-| Threshold Break | ≥${thresholds.break}% |
+| Threshold Break | ≥${effectiveBreak}% |
 | **Status** | ${statusLabel} |
 | Commit SHA | \`${sha.substring(0, 7)}\` (\`${sha}\`) |
 | Execution Date | ${metadata.execution_date} |

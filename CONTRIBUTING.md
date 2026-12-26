@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Contributing to EricksonLopez.Auditing
 
 Thank you for your interest in contributing to **EricksonLopez.Auditing**! We welcome contributions from the community to help make this framework the most reliable, secure, and performant audit trail ecosystem for .NET.
@@ -17,7 +16,7 @@ All contributors and maintainers are expected to adhere to the [Code of Conduct]
 
 To build and run tests locally, ensure you have the following installed:
 
-* [.NET SDK 8.0+](https://dotnet.microsoft.com/download) (The solution multi-targets `net8.0`, `net9.0`, and `net10.0`).
+* [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (All runtime, test, benchmark, and showcase projects target `net10.0`; `EricksonLopez.Auditing.Analyzers` targets `netstandard2.0`).
 * [Git](https://git-scm.com/)
 * [Docker Desktop](https://www.docker.com/) / Docker engine (Optional, required only for running integration tests against database engines with Testcontainers).
 
@@ -30,24 +29,26 @@ dotnet-auditing/
 ├── src/
 │   ├── EricksonLopez.Auditing.Abstractions/       # Foundation contracts, SPI & HMAC service (Zero dependencies)
 │   ├── EricksonLopez.Auditing/                    # Core engine, UUIDv7, AsyncLocal scope, sensitivity pipeline
-│   ├── EricksonLopez.Auditing.Analyzers/          # Roslyn diagnostic analyzers & code fixes (netstandard2.0)
+│   ├── EricksonLopez.Auditing.Analyzers/          # Roslyn diagnostic analyzers (AUD001, AUD004; netstandard2.0)
 │   ├── EricksonLopez.Auditing.AzureKeyVault/      # Azure Key Vault cryptographic KMS provider
 │   ├── EricksonLopez.Auditing.Outbox/             # Transactional outbox persistence decorator & contracts
 │   ├── EricksonLopez.Auditing.Testing/            # In-memory store, test doubles, record builders
 │   ├── EricksonLopez.Auditing.Dapper/             # Generic ANSI SQL adapter via Dapper
 │   ├── EricksonLopez.Auditing.PostgreSql/         # PostgreSQL adapter with Row-Level Security (RLS)
 │   ├── EricksonLopez.Auditing.SqlServer/          # SQL Server adapter with SESSION_CONTEXT security policy
-│   ├── EricksonLopez.Auditing.MySql/              # MySQL adapter with session context variables
+│   ├── EricksonLopez.Auditing.MySql/              # MySQL adapter with binary collation & session variables
 │   ├── EricksonLopez.Auditing.Oracle/             # Oracle Database adapter with DBMS_SESSION (VPD)
 │   ├── EricksonLopez.Auditing.Sqlite/             # SQLite adapter for edge, local, and desktop
 │   ├── EricksonLopez.Auditing.EntityFrameworkCore/# EF Core adapter with dedicated AuditDbContext
 │   ├── EricksonLopez.Auditing.MongoDb/            # MongoDB adapter with BSON append-only persistence
-│   └── EricksonLopez.Auditing.OpenTelemetry/      # Semantic ActivitySource and metrics instrumentation
+│   ├── EricksonLopez.Auditing.OpenTelemetry/      # Semantic ActivitySource and metrics instrumentation
+│   └── EricksonLopez.Auditing.Serilog/            # Serilog destructuring policy for sensitive data redaction
 ├── tests/
 │   ├── Common/                                    # Shared fake ADO.NET doubles (FakeDb)
 │   ├── EricksonLopez.Auditing.Tests/              # Core engine, scope, HMAC, and decorator unit tests
 │   ├── EricksonLopez.Auditing.Abstractions.Tests/ # Model, value object, and contract unit tests
-│   ├── EricksonLopez.Auditing.Analyzers.Tests/    # Roslyn analyzer & code fix verification tests
+│   ├── EricksonLopez.Auditing.Analyzers.Tests/    # Roslyn analyzer verification tests
+│   ├── EricksonLopez.Auditing.Serilog.Tests/      # Serilog destructuring policy tests
 │   ├── EricksonLopez.Auditing.Dapper.Tests/       # Dapper query formatting & parameter binding tests
 │   ├── EricksonLopez.Auditing.EntityFrameworkCore.Tests/ # EF Core change interception & store tests
 │   ├── EricksonLopez.Auditing.PostgreSql.Tests/   # PostgreSQL RLS & query unit tests (FakeDb)
@@ -86,7 +87,7 @@ dotnet restore EricksonLopez.Auditing.slnx
 
 ### 3. Build Solution
 
-The solution enforces `TreatWarningsAsErrors=true` and `AnalysisLevel=latest-recommended`:
+The solution enforces `TreatWarningsAsErrors=true` and `AnalysisLevel=10.0-recommended`:
 
 ```bash
 # Debug build
@@ -101,7 +102,7 @@ dotnet build EricksonLopez.Auditing.slnx -c Release
 Unit tests are modularized 1:1 per package, fast, isolated, and require zero external infrastructure:
 
 ```bash
-# Run all unit tests across net8.0, net9.0, net10.0
+# Run all unit tests on net10.0
 dotnet test EricksonLopez.Auditing.slnx --filter "Category!=Integration"
 
 # Run unit tests for a specific package (e.g. Core)
@@ -136,7 +137,7 @@ dotnet stryker --config-file stryker-config.json
 ### 7. Run Executable Showcase
 
 ```bash
-dotnet run --project samples/EricksonLopez.Auditing.Showcase/EricksonLopez.Auditing.Showcase.csproj --framework net9.0 -- --all
+dotnet run --project samples/EricksonLopez.Auditing.Showcase/EricksonLopez.Auditing.Showcase.csproj --framework net10.0 -- --all
 ```
 
 ---
@@ -184,8 +185,8 @@ Please follow the [Conventional Commits](https://www.conventionalcommits.org/) s
 ## Quality Gates & Coding Standards
 
 1. **Native AOT & Trimming**:
-   - Zero dynamic reflection in public serialization pathways (`AuditJsonContext` source generation).
-   - Core and abstractions are validated for Native AOT and trimming (`EnableTrimAnalyzer=true`).
+   - Zero dynamic reflection in core serialization pathways (`AuditJsonContext`, `OutboxJsonContext`).
+   - Group A core libraries (`Abstractions`, `Core`, `Outbox`, `OpenTelemetry`, `Testing`) are validated with `IsAotCompatible=true` and `EnableTrimAnalyzer=true` (`AotSmokeTest`).
 2. **Immutability & Thread-Safety**:
    - `AuditRecord`, `AuditContext`, `AuditActor`, `AuditResource`, `AuditChange` are immutable records.
    - `AuditScope` manages `AsyncLocal<T>` safely across async execution contexts.

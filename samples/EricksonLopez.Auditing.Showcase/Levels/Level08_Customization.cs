@@ -8,13 +8,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 8 — Customization: Replacing Public Components & Dependency Injection.
-/// Demonstrates IAuditActorProvider, IAuditContextProvider, IAuditIntegrityProvider,
-/// IAuditStore, SystemAuditActorProvider, and IAuditBuilder.
-/// </summary>
-public static class Level08_Customization
+public sealed class Level08_Customization : ILevel
 {
+    public int LevelNumber => 8;
+    public string Title => "Customization (Custom Providers for Actor, Context, Key & Store)";
+
+    Task ILevel.RunAsync() => RunAsync();
     /// <summary>
     /// Custom Actor Provider based on Identity Claims.
     /// Reference implementation of IAuditActorProvider for web apps with JWT.
@@ -124,7 +123,7 @@ public static class Level08_Customization
         Console.WriteLine("================================================================================\n");
         Console.ResetColor();
 
-        // ── 1. SystemAuditActorProvider — Predefined Singleton ───────────────────
+        // 1. SystemAuditActorProvider — Predefined Singleton
         Console.WriteLine("1. SystemAuditActorProvider — Predefined System Provider:");
         Console.WriteLine("   Registered automatically as default in AddAuditing() when no");
         Console.WriteLine("   custom provider is specified. Returns AuditActor.System for background tasks.");
@@ -133,7 +132,7 @@ public static class Level08_Customization
         Console.WriteLine($"   • SystemAuditActorProvider.Instance → Actor: {systemActor.Id} [{systemActor.Type}]");
         Console.WriteLine($"   • Equivalent to: AuditActor.System = ({AuditActor.System.Type}, \"{AuditActor.System.Id}\")\n");
 
-        // ── 2. Registering Custom Providers via IAuditBuilder ────────────────────
+        // 2. Registering Custom Providers via IAuditBuilder
         Console.WriteLine("2. IAuditBuilder — Registering Custom Providers:");
         var services = new ServiceCollection();
 
@@ -164,19 +163,19 @@ public static class Level08_Customization
         Console.WriteLine($"  • IAuditStore: {auditStore.GetType().Name}");
         Console.WriteLine($"  • HmacAuditIntegrityService: Configured with {sp.GetRequiredService<IAuditIntegrityProvider>().GetType().Name}\n");
 
-        // ── 3. IAuditContextProvider — Ambient Context Resolution ────────────────
+        // 3. IAuditContextProvider — Ambient Context Resolution
         Console.WriteLine("3. IAuditContextProvider — Ambient Context Resolution:");
         var ambientContext = contextProvider.GetCurrentContext();
         Console.WriteLine($"   • Resolved TenantId: {ambientContext.TenantId}");
         Console.WriteLine($"   • Resolved Source: {ambientContext.Source}");
         Console.WriteLine($"   • Ambient CorrelationId: {ambientContext.CorrelationId}\n");
 
-        // ── 4. IAuditActorProvider — Actor Resolution from Claims ────────────────
+        // 4. IAuditActorProvider — Actor Resolution from Claims
         Console.WriteLine("4. IAuditActorProvider — Actor Resolution from Claims:");
         var currentActor = actorProvider.GetCurrentActor();
         Console.WriteLine($"   • Resolved Actor: {currentActor.DisplayName} ({currentActor.Id}) [{currentActor.Type}]\n");
 
-        // ── 5. Create & Cryptographically Sign Record ────────────────────────────
+        // 5. Create & Cryptographically Sign Record
         Console.WriteLine("5. HmacAuditIntegrityService — Cryptographic Record Signing:");
         var record = new AuditRecord
         {
@@ -202,7 +201,7 @@ public static class Level08_Customization
         Console.WriteLine($"   • Verification: {(isValid ? "✓ Valid" : "✗ Invalid")}");
         Console.ResetColor();
 
-        // ── 6. Persist to Custom SIEM Store ──────────────────────────────────────
+        // 6. Persist to Custom SIEM Store
         Console.WriteLine("\n6. Persistence to Custom IAuditStore (ShowcaseSiemAuditStore):");
         await auditStore.AppendAsync(recordWithHash);
 

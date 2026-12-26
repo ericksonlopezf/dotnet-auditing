@@ -42,5 +42,11 @@ public enum AuditFieldSensitivity
     /// To hash a field value, call <see cref="AuditSensitivityPipeline.HashValue"/> explicitly
     /// and pass the resulting hex string as the change value.
     /// </remarks>
-    Hash = 3
+    Hash = 3,
+
+    /// <summary>
+    /// Encrypts the field value using authenticated AES-256-GCM with the subject or tenant key managed by <see cref="IAuditCryptoKeyProvider"/>
+    /// to support GDPR Art. 17 Crypto-Shredding.
+    /// </summary>
+    Encrypt = 4
 }

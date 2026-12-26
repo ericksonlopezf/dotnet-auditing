@@ -109,7 +109,7 @@ public sealed class AuditScopeTests
         scope.Dispose(); // Must not throw
     }
 
-    // ── Asynchronous & Concurrency Tests ─────────────────────────────────────
+    // Asynchronous & Concurrency Tests
 
     [Fact]
     public async Task AuditScope_FlowsAcrossAsyncAwaitBoundary()

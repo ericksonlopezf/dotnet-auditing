@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0008: Decoupled Storage Provider Architecture (SPI Pattern)
 
 ## Status
@@ -23,4 +22,4 @@ Adopt the Service Provider Interface (SPI) architectural pattern. `EricksonLopez
 * Keeps core abstractions ultra-lightweight and dependency-free.
 
 ### Negative / Trade-offs
-* Maintaining 12 separate packages requires centralized package management (CPM) and disciplined multi-project build pipelines.
+* Maintaining 16 separate packages requires centralized package management (CPM) and disciplined multi-project build pipelines.
