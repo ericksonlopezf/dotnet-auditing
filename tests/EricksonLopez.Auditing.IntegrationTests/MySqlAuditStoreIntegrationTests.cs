@@ -23,46 +23,27 @@ public sealed class MySqlAuditStoreIntegrationTests : IAsyncLifetime
     private MySqlAuditStore _store = null!;
     private MySqlAuditIntegrityVerifier _verifier = null!;
     private HmacAuditIntegrityService _hmac = null!;
+    private string _connectionString = null!;
 
     public MySqlAuditStoreIntegrationTests()
     {
         _container = new MySqlBuilder("mysql:8.0")
+            .WithCommand("--log-bin-trust-function-creators=1")
             .Build();
     }
 
     public async Task InitializeAsync()
     {
         await _container.StartAsync();
+        _connectionString = _container.GetConnectionString() + ";Allow User Variables=true";
 
-        using (var conn = new MySqlConnection(_container.GetConnectionString() + ";Allow User Variables=true"))
+        await using (var conn = new MySqlConnection(_connectionString))
         {
             await conn.OpenAsync();
-            await conn.ExecuteAsync(@"
-                CREATE TABLE audit_records (
-                    id VARCHAR(36) PRIMARY KEY,
-                    occurred_at TIMESTAMP(6) NOT NULL,
-                    tenant_id VARCHAR(100) NOT NULL,
-                    source VARCHAR(100) NOT NULL,
-                    actor_type TINYINT NOT NULL,
-                    actor_id VARCHAR(100) NOT NULL,
-                    actor_name VARCHAR(255),
-                    action_code VARCHAR(100) NOT NULL,
-                    resource_type VARCHAR(100) NOT NULL,
-                    resource_id VARCHAR(100) NOT NULL,
-                    aggregate_type VARCHAR(100),
-                    aggregate_id VARCHAR(100),
-                    outcome TINYINT NOT NULL,
-                    error_code VARCHAR(100),
-                    correlation_id VARCHAR(100),
-                    causation_id VARCHAR(100),
-                    request_id VARCHAR(100),
-                    ip_address VARCHAR(45),
-                    user_agent VARCHAR(1000),
-                    idempotency_key VARCHAR(100),
-                    changes JSON,
-                    integrity_hash VARCHAR(100),
-                    previous_hash VARCHAR(100)
-                );");
+
+            var sql001 = MigrationScriptLoader.Load("EricksonLopez.Auditing.MySql", "001_initial_schema.sql");
+            await using var cmd1 = new MySqlCommand(sql001, conn);
+            await cmd1.ExecuteNonQueryAsync();
         }
 
         var services = new ServiceCollection();
@@ -72,7 +53,7 @@ public sealed class MySqlAuditStoreIntegrationTests : IAsyncLifetime
 
         var options = new MySqlAuditStoreOptions
         {
-            ConnectionFactory = () => new MySqlConnection(_container.GetConnectionString() + ";Allow User Variables=true"),
+            ConnectionFactory = () => new MySqlConnection(_connectionString),
             Table = "audit_records"
         };
 
@@ -106,7 +87,7 @@ public sealed class MySqlAuditStoreIntegrationTests : IAsyncLifetime
 
         var fetched = page.Records[0];
         fetched.Changes.Should().HaveCount(2);
-        fetched.Changes[0].Field.Should().Be("Status");
+        fetched.Changes![0].Field.Should().Be("Status");
         fetched.Changes[0].OldValue.Should().Be("Pending");
         fetched.Changes[0].NewValue.Should().Be("Active");
         fetched.Changes[1].IsRedacted.Should().BeTrue();
@@ -151,7 +132,7 @@ public sealed class MySqlAuditStoreIntegrationTests : IAsyncLifetime
     }
 
     [Fact(Timeout = 30000)]
-    public async Task VerifyChain_BrokenChain_ReturnsFalse()
+    public async Task AppendOnlyTrigger_BlocksUpdate_And_VerifyChain_BrokenChain_ReturnsFalse()
     {
         var tenant = "t-broken";
         var r1 = Builders.Build(tenantId: tenant);
@@ -164,18 +145,121 @@ public sealed class MySqlAuditStoreIntegrationTests : IAsyncLifetime
 
         await _store.AppendBatchAsync(new[] { r1, r2 });
 
-        using (var conn = new MySqlConnection(_container.GetConnectionString() + ";Allow User Variables=true"))
+        await using (var conn = new MySqlConnection(_connectionString))
         {
             await conn.OpenAsync();
-            await conn.ExecuteAsync("UPDATE audit_records SET integrity_hash = 'tampered' WHERE id = @Id", new { Id = r1.Id });
+
+            // Append-only trigger blocks UPDATE/DELETE
+            Func<Task> directUpdate = async () => await conn.ExecuteAsync(
+                "UPDATE audit_records SET integrity_hash = 'tampered' WHERE id = @Id", new { Id = r1.Id.ToString("D") });
+            await directUpdate.Should().ThrowAsync<MySqlException>();
+
+            await conn.ExecuteAsync("DROP TRIGGER IF EXISTS `tr_audit_records_no_update`;");
+            try
+            {
+                await conn.ExecuteAsync("UPDATE audit_records SET integrity_hash = 'tampered' WHERE id = @Id", new { Id = r1.Id.ToString("D") });
+            }
+            finally
+            {
+                await conn.ExecuteAsync("""
+                    CREATE TRIGGER `tr_audit_records_no_update`
+                    BEFORE UPDATE ON `audit_records`
+                    FOR EACH ROW
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Audit records are immutable and append-only.';
+                    """);
+            }
         }
 
         var result = await _verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
         result.IsValid.Should().BeFalse();
         result.FirstFailedRecordId.Should().Be(r1.Id);
     }
+
+    [Fact(Timeout = 30000)]
+    public async Task CaseSensitiveTenantCollation_IsolatesTenantA_From_Tenanta_AUD0001()
+    {
+        var recUpper = Builders.Build(tenantId: "TenantA", resourceId: "upper-1");
+        var recLower = Builders.Build(tenantId: "tenanta", resourceId: "lower-1");
+
+        var hUpper = _hmac.ComputeHash(recUpper, null);
+        var hLower = _hmac.ComputeHash(recLower, null);
+
+        // Both tenants must be allowed independent genesis records without colliding on ix_audit_genesis!
+        await _store.AppendAsync(recUpper with { IntegrityHash = hUpper, PreviousHash = null });
+        await _store.AppendAsync(recLower with { IntegrityHash = hLower, PreviousHash = null });
+
+        var resUpper = await _store.QueryAsync(new AuditQuery { TenantId = "TenantA" });
+        var resLower = await _store.QueryAsync(new AuditQuery { TenantId = "tenanta" });
+
+        resUpper.Records.Should().ContainSingle();
+        resUpper.Records[0].Resource.Id.Should().Be("upper-1");
+
+        resLower.Records.Should().ContainSingle();
+        resLower.Records[0].Resource.Id.Should().Be("lower-1");
+
+        var verUpper = await _verifier.VerifyChainAsync("TenantA", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        var verLower = await _verifier.VerifyChainAsync("tenanta", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1));
+        verUpper.IsValid.Should().BeTrue();
+        verUpper.VerifiedCount.Should().Be(1);
+        verLower.IsValid.Should().BeTrue();
+        verLower.VerifiedCount.Should().Be(1);
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task ExtendedSecurityColumns_KeyRotation_TV05_And_TransactionalEnlistment_Work()
+    {
+        var keyProvider = new RotationTestIntegrityProvider();
+        var rotatedHmac = new HmacAuditIntegrityService(keyProvider, new HmacSha256AuditHashAlgorithm());
+        var rotatedVerifier = new MySqlAuditIntegrityVerifier(
+            new MySqlAuditStoreOptions { ConnectionFactory = () => new MySqlConnection(_connectionString) },
+            rotatedHmac);
+
+        var tenant = "t-mysql-ext";
+        var t0 = new DateTimeOffset(2026, 9, 3, 14, 15, 0, 123, TimeSpan.Zero);
+        var built = AuditRecordBuilder.Create()
+            .WithOccurredAt(t0)
+            .WithTenant(tenant)
+            .WithActor(AuditActorType.User, "usr-1", "User 1")
+            .WithAction("Create")
+            .WithResource("Doc", "m-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-mysql-1")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(new AuditImpersonation("admin-1", "Ticket", "SUP-9", "sess-3", AuditActorType.User, "Admin"))
+            .WithMetadata("dc", "eu1")
+            .Build();
+        var r1Unsigned = built with { OccurredAt = t0, KeyId = "v1", Context = built.Context with { IdempotencyKey = "idem-mysql-1" } };
+        var h1 = rotatedHmac.ComputeHash(r1Unsigned, null);
+        var r1 = r1Unsigned with { IntegrityHash = h1, PreviousHash = null };
+
+        await using (var conn = new MySqlConnection(_connectionString))
+        {
+            await conn.OpenAsync();
+            await using var tx = await conn.BeginTransactionAsync();
+            await ((ITransactionalAuditStore)_store).AppendAsync(r1, conn, tx);
+            await tx.CommitAsync();
+        }
+
+        var r2Unsigned = AuditRecordBuilder.BuildDefault(tenant) with { OccurredAt = t0.AddMilliseconds(10), KeyId = "v2" };
+        var h2 = rotatedHmac.ComputeHash(r2Unsigned, h1);
+        await _store.AppendAsync(r2Unsigned with { IntegrityHash = h2, PreviousHash = h1 });
+
+        var verify = await rotatedVerifier.VerifyChainAsync(tenant, t0.AddMinutes(-1), t0.AddMinutes(1));
+        verify.IsValid.Should().BeTrue();
+        verify.VerifiedCount.Should().Be(2);
+
+        var partial = await rotatedVerifier.VerifyChainAsync(tenant, t0.AddMilliseconds(5), t0.AddMinutes(1));
+        partial.IsValid.Should().BeTrue();
+        partial.VerifiedCount.Should().Be(1);
+    }
+
+    private sealed class RotationTestIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 20, 21, 22, 23 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v1" ? new byte[] { 10, 11, 12, 13 } : new byte[] { 20, 21, 22, 23 };
+    }
 }
-
-
-
-

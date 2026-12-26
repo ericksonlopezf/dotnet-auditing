@@ -466,8 +466,8 @@ public sealed class MySqlUnitTests
         result.FirstFailedRecordId.Should().BeNull();
         result.FailureReason.Should().BeNull();
 
-        fakeConn.ExecutedCommands.Should().HaveCount(1);
-        var queryCmd = fakeConn.ExecutedCommands[0];
+        fakeConn.ExecutedCommands.Should().HaveCount(2);
+        var queryCmd = fakeConn.ExecutedCommands[1];
         queryCmd.CommandText.Should().Contain("FROM `audit_records`");
         queryCmd.Parameters["TenantId"].Value.Should().Be(tenant);
         queryCmd.Parameters["From"].Value.Should().Be(from.UtcDateTime);
@@ -633,6 +633,7 @@ public sealed class MySqlUnitTests
         var hash = _hmac.ComputeHash(r, "prior-hash-from-older-record");
         var rSub = r with { IntegrityHash = hash, PreviousHash = "prior-hash-from-older-record" };
 
+        fakeConn.ScalarResults.Enqueue("prior-hash-from-older-record");
         fakeConn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { rSub }, isStringId: true));
 
         var result = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
@@ -920,6 +921,158 @@ public sealed class MySqlUnitTests
         var resultEmpty = await verifier.VerifyChainAsync("tenant-raw-changes", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow);
         resultEmpty.IsValid.Should().BeTrue();
         resultEmpty.VerifiedCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void Extensions_UseMySql_AppliesDecoratorsAndRegistersInterfaces()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, TestAuditIntegrityProvider>();
+        services.AddSingleton<IAuditHashAlgorithm, HmacSha256AuditHashAlgorithm>();
+        services.AddSingleton<HmacAuditIntegrityService>();
+        services.AddAuditing()
+            .EnableSecurityAlerts()
+            .UseMySql(opt => opt.ConnectionFactory = () => new FakeDbConnection());
+
+        using var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.GetType().Name.Should().Contain("SecurityAlert");
+        sp.GetRequiredService<ITransactionalAuditStore>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditRecordWriter>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<MySqlAuditIntegrityVerifier>();
+    }
+
+    [Fact]
+    public async Task QueryAsync_InvalidContinuationToken_ThrowsArgumentException()
+    {
+        var conn = new FakeDbConnection();
+        var store = new MySqlAuditStore(new MySqlAuditStoreOptions { ConnectionFactory = () => conn });
+
+        Func<Task> act = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-cursor",
+            ContinuationToken = "invalid-token"
+        });
+
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task QueryAsync_FromGreaterThanTo_ThrowsArgumentException()
+    {
+        var conn = new FakeDbConnection();
+        var store = new MySqlAuditStore(new MySqlAuditStoreOptions { ConnectionFactory = () => conn });
+
+        Func<Task> act = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-range",
+            From = DateTimeOffset.UtcNow,
+            To = DateTimeOffset.UtcNow.AddHours(-1)
+        });
+
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task AppendBatchAsync_MixedTenants_ThrowsInvalidOperationException()
+    {
+        var conn = new FakeDbConnection();
+        var store = new MySqlAuditStore(new MySqlAuditStoreOptions { ConnectionFactory = () => conn });
+        var records = new[]
+        {
+            AuditRecordBuilder.BuildDefault("tenant-a"),
+            AuditRecordBuilder.BuildDefault("tenant-b")
+        };
+
+        Func<Task> act = async () => await store.AppendBatchAsync(records);
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task Store_ExtendedSecurityColumns_And_KeyId_RoundTrip()
+    {
+        var conn = new FakeDbConnection();
+        var store = new MySqlAuditStore(new MySqlAuditStoreOptions { ConnectionFactory = () => conn });
+        var built = AuditRecordBuilder.Create()
+            .WithTenant("tenant-ext")
+            .WithActor(AuditActorType.User, "usr-1", "Target User")
+            .WithAction("Create")
+            .WithResource("Doc", "d-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-99")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(new AuditImpersonation("admin-1", "Support case", "INC-42", "sess-7", AuditActorType.User, "Admin"))
+            .WithMetadata("env", "prod")
+            .Build();
+        var record = built with
+        {
+            KeyId = "key-v2",
+            Context = built.Context with { IdempotencyKey = "idem-99" }
+        };
+
+        await store.AppendAsync(record);
+        var insertCmd = conn.ExecutedCommands.First(c => c.CommandText.Contains("INSERT INTO"));
+        insertCmd.Parameters["KeyId"].Value.Should().Be("key-v2");
+        insertCmd.Parameters["ExecutionPlane"].Value.Should().Be((byte)AuditExecutionPlane.Control);
+        insertCmd.Parameters["OrganizationId"].Value.Should().Be("org-99");
+        insertCmd.Parameters["SecurityClassification"].Value.Should().Be((byte)AuditSecurityClassification.PrivilegedControl);
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { record }, isStringId: true));
+        var result = await store.QueryAsync(new AuditQuery { TenantId = "tenant-ext" });
+        result.Records.Should().ContainSingle();
+        var read = result.Records[0];
+        read.KeyId.Should().Be("key-v2");
+        read.Context.ExecutionPlane.Should().Be(AuditExecutionPlane.Control);
+        read.Context.OrganizationId.Should().Be("org-99");
+        read.SecurityClassification.Should().Be(AuditSecurityClassification.PrivilegedControl);
+        read.Impersonation!.ImpersonatorId.Should().Be("admin-1");
+        read.Context.Metadata!["env"].Should().Be("prod");
+    }
+
+    [Fact]
+    public async Task Verifier_VerifyChainAsync_SingleRecordWithBrokenGenesis_Fails_TV05()
+    {
+        var conn = new FakeDbConnection();
+        var verifier = new MySqlAuditIntegrityVerifier(new MySqlAuditStoreOptions { ConnectionFactory = () => conn }, _hmac);
+
+        var r = AuditRecordBuilder.BuildDefault("tenant-tv05");
+        var hash = _hmac.ComputeHash(r, "orphaned-prev-hash");
+        var broken = r with { IntegrityHash = hash, PreviousHash = "orphaned-prev-hash" };
+
+        conn.ScalarResults.Enqueue(null);
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { broken }, isStringId: true));
+
+        var result = await verifier.VerifyChainAsync("tenant-tv05", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        result.IsValid.Should().BeFalse();
+        result.FirstFailedRecordId.Should().Be(broken.Id);
+    }
+
+    [Fact]
+    public async Task Verifier_VerifyChainAsync_KeyRotation_WithKeyId_Succeeds_TV16()
+    {
+        var conn = new FakeDbConnection();
+        var keyProvider = new KeyedTestAuditIntegrityProvider();
+        var hmac = new HmacAuditIntegrityService(keyProvider, new HmacSha256AuditHashAlgorithm());
+        var verifier = new MySqlAuditIntegrityVerifier(new MySqlAuditStoreOptions { ConnectionFactory = () => conn }, hmac);
+
+        var r = AuditRecordBuilder.BuildDefault("tenant-keyrot") with { KeyId = "v2" };
+        var hash = hmac.ComputeHash(r, null);
+        var signed = r with { IntegrityHash = hash, PreviousHash = null };
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { signed }, isStringId: true));
+        var result = await verifier.VerifyChainAsync("tenant-keyrot", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        result.IsValid.Should().BeTrue();
+        result.VerifiedCount.Should().Be(1);
+    }
+
+    private sealed class KeyedTestAuditIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 2, 2, 2, 2 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v2" ? new byte[] { 2, 2, 2, 2 } : new byte[] { 1, 1, 1, 1 };
     }
 }
 

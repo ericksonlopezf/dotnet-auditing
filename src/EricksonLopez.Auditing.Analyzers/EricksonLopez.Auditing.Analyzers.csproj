@@ -3,12 +3,21 @@
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
-    <IsPackable>false</IsPackable>
+    <IsPackable>true</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <PackageId>EricksonLopez.Auditing.Analyzers</PackageId>
+    <Description>Roslyn analyzers for EricksonLopez.Auditing: enforces compile-time audit trail safety, sensitivity classification, and configuration invariants.</Description>
+    <PackageTags>$(CommonPackageTags);auditing;roslyn;analyzers;code-analysis;diagnostics;static-analysis</PackageTags>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
-    <LangVersion>11.0</LangVersion>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <LangVersion>14.0</LangVersion>
     <Nullable>enable</Nullable>
     <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
-    <!-- We do not pack this directly; it will be packed inside the main Auditing package -->
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <IncludeSymbols>false</IncludeSymbols>
+    <DevelopmentDependency>true</DevelopmentDependency>
+    <NoPackageAnalysis>true</NoPackageAnalysis>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,6 +27,11 @@
   <ItemGroup>
     <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
     <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="$(OutputPath)\$(AssemblyName).dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    <None Include="$(OutputPath)\$(AssemblyName).xml" Pack="true" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(OutputPath)\$(AssemblyName).xml')" Visible="false" />
   </ItemGroup>
 
 </Project>

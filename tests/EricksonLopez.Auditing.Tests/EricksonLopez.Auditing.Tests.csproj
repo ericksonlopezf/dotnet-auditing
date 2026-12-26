@@ -2,7 +2,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -31,6 +31,7 @@
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Testing\EricksonLopez.Auditing.Testing.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Outbox\EricksonLopez.Auditing.Outbox.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.AzureKeyVault\EricksonLopez.Auditing.AzureKeyVault.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Serilog\EricksonLopez.Auditing.Serilog.csproj" />
   </ItemGroup>
 
 </Project>

@@ -2,9 +2,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <Description>Core audit pipeline for EricksonLopez.Auditing: AuditScope, AuditConfiguration, HMAC integrity, sensitivity pipeline, and DI extensions. AOT-compatible. Requires an IAuditStore adapter (e.g., EricksonLopez.Auditing.PostgreSql).</Description>
     <PackageTags>$(CommonPackageTags);audit-scope;pii-protection;data-masking;hmac;tamper-evident;resilience;native-aot</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,5 +18,18 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Polly.Core" />
   </ItemGroup>
+
+  <Target Name="_PackAnalyzers" BeforeTargets="_GetPackageFiles">
+    <MSBuild Projects="..\EricksonLopez.Auditing.Analyzers\EricksonLopez.Auditing.Analyzers.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration)"
+             Condition="'$(NoBuild)' != 'true'" />
+    <ItemGroup>
+      <None Include="..\EricksonLopez.Auditing.Analyzers\bin\$(Configuration)\netstandard2.0\EricksonLopez.Auditing.Analyzers.dll"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
 
 </Project>

@@ -89,7 +89,7 @@ public sealed class BufferedAuditStoreTests
         }
     }
 
-    // ── BufferedAuditStoreOptions Tests ──────────────────────────────────────────
+    // BufferedAuditStoreOptions Tests
 
     [Fact]
     public void Options_Defaults_AreSetCorrectly()
@@ -191,7 +191,7 @@ public sealed class BufferedAuditStoreTests
         options.FullMode.Should().Be(BoundedChannelFullMode.DropOldest);
     }
 
-    // ── BufferedAuditStoreDecorator Tests ────────────────────────────────────────
+    // BufferedAuditStoreDecorator Tests
 
     [Fact]
     public void Constructor_NullInnerStore_ThrowsArgumentNullException()
@@ -404,7 +404,8 @@ public sealed class BufferedAuditStoreTests
         var record2 = AuditRecordBuilder.Create().WithAction("DLQ_2").WithTenant("t-dlq").Build();
         var record3 = AuditRecordBuilder.Create().WithAction("DLQ_3").WithTenant("t-dlq").Build();
 
-        var tempDir = Path.GetTempPath();
+        var tempDir = Path.Combine(Path.GetTempPath(), "ericksonlopez-auditing-dlq");
+        Directory.CreateDirectory(tempDir);
         var initialFiles = Directory.GetFiles(tempDir, "audit-deadletter-*.json");
 
         try

@@ -74,4 +74,37 @@ public sealed class AuditRecordEntity
 
     /// <summary>Gets or sets the cryptographic HMAC hash of the preceding record in the chain.</summary>
     public string? PreviousHash { get; set; }
+
+    /// <summary>Gets or sets the optional cryptographic key identifier or version used to compute <see cref="IntegrityHash"/>.</summary>
+    public string? KeyId { get; set; }
+
+    /// <summary>Gets or sets the security execution plane code.</summary>
+    public byte ExecutionPlane { get; set; }
+
+    /// <summary>Gets or sets the optional sub-tenant organization identifier.</summary>
+    public string? OrganizationId { get; set; }
+
+    /// <summary>Gets or sets the security classification tier code.</summary>
+    public byte SecurityClassification { get; set; }
+
+    /// <summary>Gets or sets the optional actor classification code of an impersonating operator.</summary>
+    public byte? ImpersonatorType { get; set; }
+
+    /// <summary>Gets or sets the optional identifier of an impersonating operator.</summary>
+    public string? ImpersonatorId { get; set; }
+
+    /// <summary>Gets or sets the optional display name of an impersonating operator.</summary>
+    public string? ImpersonatorName { get; set; }
+
+    /// <summary>Gets or sets the optional justification for delegated impersonation.</summary>
+    public string? ImpersonationJustification { get; set; }
+
+    /// <summary>Gets or sets the optional authorization ticket reference for delegated impersonation.</summary>
+    public string? ImpersonationTicket { get; set; }
+
+    /// <summary>Gets or sets the optional session identifier for delegated impersonation.</summary>
+    public string? ImpersonationSessionId { get; set; }
+
+    /// <summary>Gets or sets the serialized JSON dictionary of extensible context metadata.</summary>
+    public string? MetadataJson { get; set; }
 }

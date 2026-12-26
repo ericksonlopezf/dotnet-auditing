@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Architectural Boundary Specification: EricksonLopez.Auditing
 
 ## 1. Purpose
@@ -36,11 +35,15 @@
 ## 6. Dependency Graph & Layers
 
 ```text
-Layer 1 (Foundation):  EricksonLopez.Auditing.Abstractions
-Layer 2 (Core Engine): EricksonLopez.Auditing -> Abstractions
-Layer 3 (Testing):     EricksonLopez.Auditing.Testing -> Abstractions, Core
-Layer 4 (Telemetry):   EricksonLopez.Auditing.OpenTelemetry -> Abstractions
-Layer 5 (Adapters):    EricksonLopez.Auditing.PostgreSql / SqlServer / MySql / Oracle / Sqlite / Dapper / MongoDb / EntityFrameworkCore -> Abstractions
+Layer 1 (Foundation):    EricksonLopez.Auditing.Abstractions
+Layer 2 (Core & Tools):  EricksonLopez.Auditing -> Abstractions (+ Analyzers)
+                         EricksonLopez.Auditing.Analyzers (netstandard2.0, compile-time)
+Layer 3 (Testing):       EricksonLopez.Auditing.Testing -> Abstractions
+Layer 4 (Extensions):    EricksonLopez.Auditing.OpenTelemetry -> Abstractions
+                         EricksonLopez.Auditing.AzureKeyVault -> Abstractions
+                         EricksonLopez.Auditing.Outbox -> Abstractions
+                         EricksonLopez.Auditing.Serilog -> EricksonLopez.Auditing
+Layer 5 (Adapters):      EricksonLopez.Auditing.PostgreSql / SqlServer / MySql / Oracle / Sqlite / Dapper / MongoDb / EntityFrameworkCore -> Abstractions
 ```
 
 ## 7. Public API Invariants
@@ -51,6 +54,6 @@ Layer 5 (Adapters):    EricksonLopez.Auditing.PostgreSql / SqlServer / MySql / O
 
 ## 8. AOT & Trimming Expectations
 
-* `IsAotCompatible = true`.
-* `EnableTrimAnalyzer = true`.
-* Zero dynamic reflection in public serialization pathways.
+* `IsAotCompatible = true` on Group A AOT-certified libraries (`Abstractions`, `Core`, `Outbox`, `OpenTelemetry`, `Testing`).
+* `EnableTrimAnalyzer = true` across all runtime libraries (`MongoDb` explicitly sets `IsAotCompatible = false` and `EnableTrimAnalyzer = false` due to MongoDB driver reflection).
+* Zero dynamic reflection in core serialization pathways (`AuditJsonContext`, `OutboxJsonContext`).

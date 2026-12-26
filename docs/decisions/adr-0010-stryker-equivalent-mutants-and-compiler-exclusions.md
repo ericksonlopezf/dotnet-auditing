@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0010: Stryker Equivalent Mutants & Compiler Exclusions
 
 ## Status

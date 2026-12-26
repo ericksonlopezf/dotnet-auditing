@@ -26,6 +26,8 @@ indent_size = 2
 
 # C# files
 [*.cs]
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
 # Standard C# formatting preferences
 csharp_new_line_before_open_brace = all
 csharp_new_line_before_else = true
@@ -95,16 +97,25 @@ dotnet_diagnostic.CS0159.severity = error     # Goto label not found / bad branc
 
 # Test Projects Overrides
 [tests/**.cs]
-dotnet_diagnostic.CA1707.severity = none      # Test method names often use underscores for readability
-dotnet_diagnostic.CA1852.severity = suggestion
+dotnet_diagnostic.IDE1006.severity = none      # Roy Osherove Method_Scenario_Result naming (ADR-038)
+dotnet_diagnostic.CA1707.severity = none      # Test method names use underscores for readability
+dotnet_diagnostic.CA1852.severity = none
+dotnet_diagnostic.CA1305.severity = none
 dotnet_diagnostic.CS1591.severity = none      # Test classes and methods do not require XML docs
 
 # Benchmark Projects Overrides
 [benchmarks/**.cs]
+dotnet_diagnostic.IDE1006.severity = none
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1852.severity = none
+dotnet_diagnostic.CA1305.severity = none
 dotnet_diagnostic.CS1591.severity = none
 dotnet_diagnostic.CA1822.severity = none
 
 # Showcase / Sample Projects Overrides
 [samples/**.cs]
+dotnet_diagnostic.IDE1006.severity = none
 dotnet_diagnostic.CS1591.severity = none
 dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1852.severity = none
+dotnet_diagnostic.CA1305.severity = none

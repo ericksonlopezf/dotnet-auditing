@@ -77,7 +77,8 @@ public sealed class EfCoreAuditStoreTests
         var record1 = AuditRecordBuilder.BuildDefault(tenantId: "tenant-A", resourceId: "acc-1");
         var record2 = AuditRecordBuilder.BuildDefault(tenantId: "tenant-B", resourceId: "acc-2");
 
-        await store.AppendBatchAsync(new[] { record1, record2 });
+        await store.AppendAsync(record1);
+        await store.AppendAsync(record2);
         var queryResultA = await store.QueryAsync(new AuditQuery { TenantId = "tenant-A" });
         var queryResultB = await store.QueryAsync(new AuditQuery { TenantId = "tenant-B" });
 
@@ -262,7 +263,7 @@ public sealed class EfCoreAuditStoreTests
         var store = new EfCoreAuditStore(factory);
 
         Func<Task> act = async () => await store.QueryAsync(new AuditQuery { TenantId = default });
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("TenantId");
+        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("query");
     }
 
     [Theory]
@@ -288,30 +289,17 @@ public sealed class EfCoreAuditStoreTests
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
-    [Fact]
-    public async Task QueryAsync_PageSizeClamping_Works()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(1001)]
+    [InlineData(2000)]
+    public async Task QueryAsync_PageSizeOutOfRange_ThrowsArgumentOutOfRangeException(int pageSize)
     {
-        var factory = CreateFactory(nameof(QueryAsync_PageSizeClamping_Works));
+        var factory = CreateFactory($"{nameof(QueryAsync_PageSizeOutOfRange_ThrowsArgumentOutOfRangeException)}_{pageSize}");
         var store = new EfCoreAuditStore(factory);
-        var tenant = "tenant-clamp";
-
-        var r1 = AuditRecordBuilder.BuildDefault(tenantId: tenant);
-        var r2 = AuditRecordBuilder.BuildDefault(tenantId: tenant);
-        await store.AppendBatchAsync(new[] { r1, r2 });
-
-        // PageSize = 0 clamps to 1
-        var pageZero = await store.QueryAsync(new AuditQuery { TenantId = tenant, PageSize = 0 });
-        pageZero.Records.Should().HaveCount(1);
-        pageZero.HasMore.Should().BeTrue();
-
-        // PageSize = -5 clamps to 1
-        var pageNegative = await store.QueryAsync(new AuditQuery { TenantId = tenant, PageSize = -5 });
-        pageNegative.Records.Should().HaveCount(1);
-
-        // PageSize = 2000 clamps to 1000
-        var pageLarge = await store.QueryAsync(new AuditQuery { TenantId = tenant, PageSize = 2000 });
-        pageLarge.Records.Should().HaveCount(2);
-        pageLarge.HasMore.Should().BeFalse();
+        Func<Task> act = async () => await store.QueryAsync(new AuditQuery { TenantId = "tenant-range", PageSize = pageSize });
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -605,6 +593,133 @@ public sealed class EfCoreAuditStoreTests
         var entityType = modelBuilder.Model.FindEntityType(typeof(AuditRecordEntity));
         entityType.Should().NotBeNull();
         entityType!.GetTableName().Should().Be("audit_records");
+        entityType.FindProperty(nameof(AuditRecordEntity.Id))!.ValueGenerated.Should().Be(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never);
+    }
+
+    [Fact]
+    public void Extensions_UseEntityFrameworkCore_AppliesDecoratorsAndRegistersSingletonStoreAndVerifier()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, KeyedTestAuditIntegrityProvider>();
+        services.AddSingleton<IAuditHashAlgorithm, HmacSha256AuditHashAlgorithm>();
+        services.AddSingleton<HmacAuditIntegrityService>();
+        services.AddAuditing()
+            .EnableSecurityAlerts()
+            .UseEntityFrameworkCore(opt => opt.UseInMemoryDatabase(nameof(Extensions_UseEntityFrameworkCore_AppliesDecoratorsAndRegistersSingletonStoreAndVerifier)));
+
+        using var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.GetType().Name.Should().Contain("SecurityAlert");
+        sp.GetRequiredService<IAuditRecordWriter>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<EfCoreAuditIntegrityVerifier>();
+        services.First(d => d.ServiceType == typeof(IAuditStore)).Lifetime.Should().Be(ServiceLifetime.Singleton);
+    }
+
+    [Fact]
+    public async Task AppendBatchAsync_MixedTenants_And_InvalidQueryArguments_Throw()
+    {
+        var factory = CreateFactory(nameof(AppendBatchAsync_MixedTenants_And_InvalidQueryArguments_Throw));
+        var store = new EfCoreAuditStore(factory);
+
+        Func<Task> mixed = async () => await store.AppendBatchAsync(new[]
+        {
+            AuditRecordBuilder.BuildDefault("tenant-1"),
+            AuditRecordBuilder.BuildDefault("tenant-2")
+        });
+        await mixed.Should().ThrowAsync<InvalidOperationException>();
+
+        Func<Task> badCursor = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-1",
+            ContinuationToken = "invalid-token"
+        });
+        await badCursor.Should().ThrowAsync<ArgumentException>();
+
+        Func<Task> badRange = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-1",
+            From = DateTimeOffset.UtcNow,
+            To = DateTimeOffset.UtcNow.AddMinutes(-1)
+        });
+        await badRange.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task Store_And_Verifier_ExtendedSecurityColumns_KeyRotation_And_TV05_Work()
+    {
+        var dbName = nameof(Store_And_Verifier_ExtendedSecurityColumns_KeyRotation_And_TV05_Work);
+        var factory = CreateFactory(dbName);
+        var store = new EfCoreAuditStore(factory);
+        var hmac = new HmacAuditIntegrityService(new KeyedTestAuditIntegrityProvider(), new HmacSha256AuditHashAlgorithm());
+        var verifier = new EfCoreAuditIntegrityVerifier(factory, hmac);
+
+        var t0 = new DateTimeOffset(2026, 5, 1, 10, 0, 0, TimeSpan.Zero);
+        var r1Built = AuditRecordBuilder.Create()
+            .WithOccurredAt(t0)
+            .WithTenant("tenant-ef-sec")
+            .WithActor(AuditActorType.User, "usr-1", "User 1")
+            .WithAction("Update")
+            .WithResource("Doc", "d-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-77")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(new AuditImpersonation("admin-1", "Incident", "INC-9", "sess-1", AuditActorType.User, "Admin"))
+            .WithMetadata("region", "us-east")
+            .Build();
+        var r1Unsigned = r1Built with { KeyId = "v1" };
+        var h1 = hmac.ComputeHash(r1Unsigned, null);
+        var r1 = r1Unsigned with { IntegrityHash = h1, PreviousHash = null };
+
+        var r2Unsigned = AuditRecordBuilder.BuildDefault("tenant-ef-sec") with
+        {
+            OccurredAt = t0.AddMinutes(5),
+            KeyId = "v2"
+        };
+        var h2 = hmac.ComputeHash(r2Unsigned, h1);
+        var r2 = r2Unsigned with { IntegrityHash = h2, PreviousHash = h1 };
+
+        await store.AppendBatchAsync(new[] { r1, r2 });
+
+        var filtered = await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-ef-sec",
+            ExecutionPlane = AuditExecutionPlane.Control,
+            OrganizationId = "org-77",
+            ImpersonatorId = "admin-1",
+            SecurityClassification = AuditSecurityClassification.PrivilegedControl
+        });
+        filtered.Records.Should().ContainSingle();
+        filtered.Records[0].KeyId.Should().Be("v1");
+        filtered.Records[0].Context.Metadata!["region"].Should().Be("us-east");
+
+        var fullVerify = await verifier.VerifyChainAsync("tenant-ef-sec", t0.AddMinutes(-1), t0.AddMinutes(10));
+        fullVerify.IsValid.Should().BeTrue();
+        fullVerify.VerifiedCount.Should().Be(2);
+
+        // Partial window verifies r2 against predecessor r1
+        var partialVerify = await verifier.VerifyChainAsync("tenant-ef-sec", t0.AddMinutes(1), t0.AddMinutes(10));
+        partialVerify.IsValid.Should().BeTrue();
+        partialVerify.VerifiedCount.Should().Be(1);
+
+        // TV-05: broken genesis fails when single record has unexpected PreviousHash
+        var brokenDb = CreateFactory($"{dbName}_broken");
+        var brokenStore = new EfCoreAuditStore(brokenDb);
+        var brokenVerifier = new EfCoreAuditIntegrityVerifier(brokenDb, hmac);
+        var orphan = r2Unsigned with { PreviousHash = "orphan", IntegrityHash = hmac.ComputeHash(r2Unsigned, "orphan") };
+        await brokenStore.AppendAsync(orphan);
+        var brokenVerify = await brokenVerifier.VerifyChainAsync("tenant-ef-sec", t0, t0.AddMinutes(10));
+        brokenVerify.IsValid.Should().BeFalse();
+        brokenVerify.FirstFailedRecordId.Should().Be(orphan.Id);
+    }
+
+    private sealed class KeyedTestAuditIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 2, 2, 2, 2 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v2" ? new byte[] { 2, 2, 2, 2 } : new byte[] { 1, 1, 1, 1 };
     }
 
     private sealed class CustomAuditDbContext : AuditDbContext

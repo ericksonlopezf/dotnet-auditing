@@ -1,7 +1,6 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using System.Diagnostics;
-using EricksonLopez.Auditing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.OpenTelemetry;
@@ -25,9 +24,42 @@ public static class AuditingOpenTelemetryExtensions
         activity.SetTag(AuditActivitySource.Tags.ResourceType, record.Resource.Type);
         activity.SetTag(AuditActivitySource.Tags.ResourceId, record.Resource.Id);
         activity.SetTag(AuditActivitySource.Tags.ActorId, record.Actor.Id);
-        activity.SetTag(AuditActivitySource.Tags.ActorType, record.Actor.Type.ToString());
-        activity.SetTag(AuditActivitySource.Tags.Outcome, record.Outcome.ToString());
+        activity.SetTag(AuditActivitySource.Tags.ActorType, Enum.IsDefined(record.Actor.Type) ? record.Actor.Type.ToString() : "Unknown");
+        activity.SetTag(AuditActivitySource.Tags.Outcome, OpenTelemetryAuditStoreDecorator.SafeOutcomeString(record.Outcome));
         activity.SetTag(AuditActivitySource.Tags.RecordId, record.Id.ToString());
+
+        if (record.Context.ExecutionPlane != AuditExecutionPlane.Unspecified)
+        {
+            activity.SetTag(
+                AuditActivitySource.Tags.ExecutionPlane,
+                OpenTelemetryAuditStoreDecorator.SafeToWireCode(record.Context.ExecutionPlane));
+        }
+
+        if (!string.IsNullOrWhiteSpace(record.Context.OrganizationId))
+        {
+            activity.SetTag(AuditActivitySource.Tags.OrganizationId, record.Context.OrganizationId);
+        }
+
+        if (record.SecurityClassification != AuditSecurityClassification.Standard)
+        {
+            activity.SetTag(
+                AuditActivitySource.Tags.SecurityClassification,
+                OpenTelemetryAuditStoreDecorator.SafeClassificationString(record.SecurityClassification));
+        }
+
+        if (record.Impersonation is { } imp)
+        {
+            activity.SetTag(AuditActivitySource.Tags.ImpersonatorId, imp.ImpersonatorId);
+            if (!string.IsNullOrWhiteSpace(imp.TicketReference))
+            {
+                activity.SetTag(AuditActivitySource.Tags.ImpersonationTicket, imp.TicketReference);
+            }
+
+            if (!string.IsNullOrWhiteSpace(imp.SessionId))
+            {
+                activity.SetTag(AuditActivitySource.Tags.ImpersonationSessionId, imp.SessionId);
+            }
+        }
     }
 
     /// <summary>
@@ -35,32 +67,106 @@ public static class AuditingOpenTelemetryExtensions
     /// </summary>
     /// <param name="builder">The audit builder being configured.</param>
     /// <returns>The audit builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <see langword="null"/>.</exception>
     public static IAuditBuilder AddOpenTelemetryInstrumentation(this IAuditBuilder builder)
     {
+        return AddOpenTelemetryInstrumentation(builder, configure: null);
+    }
+
+    /// <summary>
+    /// Adds OpenTelemetry metrics and tracing instrumentation decorators for registered audit store and integrity verifier services.
+    /// </summary>
+    /// <param name="builder">The audit builder being configured.</param>
+    /// <param name="configure">An optional delegate to configure <see cref="AuditingOpenTelemetryOptions"/>.</param>
+    /// <returns>The audit builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <see langword="null"/>.</exception>
+    public static IAuditBuilder AddOpenTelemetryInstrumentation(
+        this IAuditBuilder builder,
+        Action<AuditingOpenTelemetryOptions>? configure)
+    {
         ArgumentNullException.ThrowIfNull(builder);
+
+        AuditingOpenTelemetryOptions? options = null;
+        if (configure is not null)
+        {
+            options = new AuditingOpenTelemetryOptions();
+            configure(options);
+        }
 
         for (int i = builder.Services.Count - 1; i >= 0; i--)
         {
             var descriptor = builder.Services[i];
             if (descriptor.ServiceType == typeof(IAuditStore))
             {
+                if (descriptor.ImplementationInstance is OpenTelemetryAuditStoreDecorator ||
+                    descriptor.ImplementationType == typeof(OpenTelemetryAuditStoreDecorator))
+                {
+                    break;
+                }
+
                 builder.Services.RemoveAt(i);
                 if (descriptor.ImplementationInstance is IAuditStore instance)
                 {
-                    builder.Services.AddSingleton<IAuditStore>(new OpenTelemetryAuditStoreDecorator(instance));
+                    builder.Services.AddSingleton<IAuditStore>(new OpenTelemetryAuditStoreDecorator(instance, options));
                 }
                 else if (descriptor.ImplementationFactory != null)
                 {
+                    var factory = descriptor.ImplementationFactory;
                     builder.Services.AddSingleton<IAuditStore>(sp =>
-                        new OpenTelemetryAuditStoreDecorator((IAuditStore)descriptor.ImplementationFactory(sp)));
+                    {
+                        var inner = (IAuditStore)factory(sp);
+                        return inner is OpenTelemetryAuditStoreDecorator
+                            ? inner
+                            : new OpenTelemetryAuditStoreDecorator(inner, options);
+                    });
                 }
                 else if (descriptor.ImplementationType != null)
                 {
                     var implType = descriptor.ImplementationType;
                     builder.Services.AddSingleton(implType);
                     builder.Services.AddSingleton<IAuditStore>(sp =>
-                        new OpenTelemetryAuditStoreDecorator((IAuditStore)sp.GetRequiredService(implType)));
+                        new OpenTelemetryAuditStoreDecorator((IAuditStore)sp.GetRequiredService(implType), options));
+                }
+                break;
+            }
+        }
+
+        for (int i = builder.Services.Count - 1; i >= 0; i--)
+        {
+            var descriptor = builder.Services[i];
+            if (descriptor.ServiceType == typeof(IAuditIntegrityVerifier))
+            {
+                if (descriptor.ImplementationInstance is OpenTelemetryAuditIntegrityVerifierDecorator ||
+                    descriptor.ImplementationType == typeof(OpenTelemetryAuditIntegrityVerifierDecorator))
+                {
+                    break;
+                }
+
+                builder.Services.RemoveAt(i);
+                if (descriptor.ImplementationInstance is IAuditIntegrityVerifier verifierInstance)
+                {
+                    builder.Services.AddSingleton<IAuditIntegrityVerifier>(
+                        new OpenTelemetryAuditIntegrityVerifierDecorator(verifierInstance, options));
+                }
+                else if (descriptor.ImplementationFactory != null)
+                {
+                    var factory = descriptor.ImplementationFactory;
+                    builder.Services.AddSingleton<IAuditIntegrityVerifier>(sp =>
+                    {
+                        var inner = (IAuditIntegrityVerifier)factory(sp);
+                        return inner is OpenTelemetryAuditIntegrityVerifierDecorator
+                            ? inner
+                            : new OpenTelemetryAuditIntegrityVerifierDecorator(inner, options);
+                    });
+                }
+                else if (descriptor.ImplementationType != null)
+                {
+                    var implType = descriptor.ImplementationType;
+                    builder.Services.AddSingleton(implType);
+                    builder.Services.AddSingleton<IAuditIntegrityVerifier>(sp =>
+                        new OpenTelemetryAuditIntegrityVerifierDecorator(
+                            (IAuditIntegrityVerifier)sp.GetRequiredService(implType),
+                            options));
                 }
                 break;
             }
@@ -69,4 +175,3 @@ public static class AuditingOpenTelemetryExtensions
         return builder;
     }
 }
-

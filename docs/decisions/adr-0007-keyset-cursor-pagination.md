@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0007: Keyset Pagination for O(1) Large Scale Queries
 
 ## Status

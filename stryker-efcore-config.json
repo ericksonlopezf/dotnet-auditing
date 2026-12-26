@@ -2,7 +2,7 @@
   "stryker-config": {
     "project": "EricksonLopez.Auditing.EntityFrameworkCore.csproj",
     "test-projects": [
-      "tests/EricksonLopez.Auditing.EntityFrameworkCore.Tests/EricksonLopez.Auditing.EntityFrameworkCore.Tests.csproj"
+      "EricksonLopez.Auditing.EntityFrameworkCore.Tests/EricksonLopez.Auditing.EntityFrameworkCore.Tests.csproj"
     ],
     "mutate": [
       "**/*.cs",

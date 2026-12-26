@@ -1,15 +1,27 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Migration & Database Provisioning Guide: EricksonLopez.Auditing
 
 Provisioning instructions, database schema DDL scripts, and version migration policies for `EricksonLopez.Auditing`.
 
 ---
 
-## Release Status: Version 2.0.0 (Release Date: 2026-09-23)
+## Release Status: Version 3.0.0 (Candidate)
 
-`EricksonLopez.Auditing` **v2.0.0** introduces significant architectural, security, and cryptographic enhancements. In accordance with [Semantic Versioning 2.0.0](https://semver.org/), this major release introduces breaking changes compared to `v1.0.0`.
+> For the complete step-by-step v2.0.0 to v3.0.0 upgrade guide, see [Migration Guide: v2.0.0 to v3.0.0](./migration-v3.md).
 
-This guide provides exhaustive step-by-step instructions to upgrade application code and database schemas from `v1.0.0` to `v2.0.0`.
+`EricksonLopez.Auditing` **v3.0.0** introduces segregated store contracts (`IAuditRecordWriter`, `IAuditRecordReader`, `IAuditChainHeadProvider`), extended security plane & impersonation forensics (`002_security_plane_and_impersonation.sql`), historical HMAC key-version verification (`AuditRecord.KeyId`), `ITransactionalAuditStore`, `PostgreSqlAuditLogWriter` (`UNNEST` batch persistence), `EricksonLopez.Auditing.Analyzers`, `EricksonLopez.Auditing.AzureKeyVault`, `EricksonLopez.Auditing.Outbox`, `EricksonLopez.Auditing.Serilog`, `DapperAuditIntegrityVerifier`, `EfCoreAuditIntegrityVerifier`, `MongoAuditIntegrityVerifier`, and hardened database migrations:
+
+* **Fresh deployments (`v3.0.0`)**: Execute `001_initial_schema.sql` for your relational database (`PostgreSql`, `SqlServer`, `Sqlite`, `MySql`, `Oracle`) — `001` already includes all `3.0.0` security-plane columns, append-only triggers, and isolation policies.
+* **Existing `v2.0.0` deployments**: Execute `002_security_plane_and_impersonation.sql` once for your relational database (or set `IncludeExtendedSecurityColumns = false` on `*AuditStoreOptions` temporarily until migrated):
+  * **PostgreSQL**: Converts `ip_address` (`INET -> VARCHAR(45)` via `host(ip_address)`), adds `audit.chain_links` + `tr_audit_records_enforce_chain_link`, adds `tr_audit_records_append_only`, and adds `tenant_id` + RLS policy to `audit.subject_encryption_keys`.
+  * **SQL Server**: Adds `[id_sort]` computed column for UUIDv7 tie-breaking, `[key_id]`, `002` columns, `[IX_audit_records_genesis]`, and `[TR_audit_records_append_only]`.
+  * **MySQL 8.0 / MariaDB**: Fresh deployments run **only** `001_initial_schema.sql` (uses `COLLATE utf8mb4_bin`); existing tables apply `002_security_plane_and_impersonation.sql` once.
+  * **Oracle 19c/21c/23ai**: Requires `GRANT EXECUTE ON SYS.DBMS_RLS TO <schema_owner>` (as `SYSDBA`) for `AUDIT_TENANT_VPD_POLICY`; `001` uses `PK_AUDIT_RECORDS` on `("ID")` and `TIMESTAMP(7) WITH TIME ZONE`.
+
+---
+
+## Historical: Migrating from v1.0.0 to v2.0.0
+
+`EricksonLopez.Auditing` **v2.0.0** introduced significant architectural, security, and cryptographic enhancements compared to `v1.0.0`.
 
 ---
 
@@ -27,7 +39,7 @@ This guide provides exhaustive step-by-step instructions to upgrade application 
   var query = new AuditQuery { TenantId = "tenant-corp-1" };
 
   // v2.0.0
-  var tenant = new TenantId("tenant-corp-1"); // or (TenantId)"tenant-corp-1" via explicit operator
+  var tenant = new TenantId("tenant-corp-1"); // or TenantId tenant = "tenant-corp-1"; via implicit operator
   var context = new AuditContext(tenant, "BillingService", "corr-123");
   var query = new AuditQuery { TenantId = tenant };
   ```
@@ -198,23 +210,34 @@ CREATE TABLE IF NOT EXISTS audit.records (
     actor_type SMALLINT NOT NULL,
     actor_id TEXT NOT NULL,
     actor_name TEXT,
-    action TEXT NOT NULL,
+    action_code TEXT NOT NULL,
     resource_type TEXT NOT NULL,
     resource_id TEXT NOT NULL,
-    resource_name TEXT,
+    aggregate_type TEXT,
+    aggregate_id TEXT,
     outcome SMALLINT NOT NULL,
     source TEXT NOT NULL,
     correlation_id TEXT,
     causation_id TEXT,
     request_id TEXT,
     idempotency_key TEXT,
-    ip_address TEXT,
+    ip_address VARCHAR(45),
     user_agent TEXT,
     error_code TEXT,
-    changes_json JSONB,
-    metadata_json JSONB,
+    execution_plane SMALLINT NOT NULL DEFAULT 0,
+    organization_id TEXT,
+    security_classification SMALLINT NOT NULL DEFAULT 0,
+    impersonator_type SMALLINT,
+    impersonator_id TEXT,
+    impersonator_name TEXT,
+    impersonation_justification TEXT,
+    impersonation_ticket TEXT,
+    impersonation_session_id TEXT,
+    metadata JSONB,
+    changes JSONB,
     integrity_hash TEXT,
-    previous_hash TEXT
+    previous_hash TEXT,
+    key_id TEXT
 );
 
 -- Enable PostgreSQL Row-Level Security for multi-tenant isolation
@@ -413,8 +436,8 @@ CREATE UNIQUE INDEX uidx_audit_records_prev_hash
 ## Adoption Checklist (v2.0.0)
 
 ```text
-[ ] Update NuGet packages to v2.0.0: dotnet add package EricksonLopez.Auditing --version 2.0.0
-[ ] Update storage adapter packages to v2.0.0 (e.g. EricksonLopez.Auditing.PostgreSql --version 2.0.0)
+[ ] Update NuGet packages to v2.0.0: dotnet add package EricksonLopez.Auditing
+[ ] Update storage adapter packages to v2.0.0 (e.g. EricksonLopez.Auditing.PostgreSql)
 [ ] Migrate codebase from string TenantId to strongly-typed TenantId value object
 [ ] Migrate keyset pagination code to use ContinuationToken and NextPageToken
 [ ] Update any switch statements evaluating AuditContext.SystemTenantId

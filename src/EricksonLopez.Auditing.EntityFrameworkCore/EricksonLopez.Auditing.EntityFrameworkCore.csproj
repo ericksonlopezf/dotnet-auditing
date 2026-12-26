@@ -1,10 +1,11 @@
 <!-- Copyright © Erickson Lopez. MIT License. -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <Description>Entity Framework Core storage provider for EricksonLopez.Auditing. Enables reliable, append-only, tenant-isolated audit persistence via EF Core.</Description>
-    <PackageTags>$(CommonPackageTags);efcore;entity-framework-core;orm;relational-database</PackageTags>
+    <PackageTags>$(CommonPackageTags);efcore;orm;relational-database;audit-trail;dbcontext;change-tracking;persistence</PackageTags>
+    <!-- EX-AOT-PARTIAL: Microsoft.EntityFrameworkCore uses runtime reflection and dynamic LINQ expression compilation -->
     <IsAotCompatible>false</IsAotCompatible>
     <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
   </PropertyGroup>

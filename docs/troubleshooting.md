@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Troubleshooting Guide: EricksonLopez.Auditing
 
 Diagnostic procedures and solutions for common runtime exceptions and configuration errors encountered when integrating `EricksonLopez.Auditing`.
@@ -14,7 +13,7 @@ Diagnostic procedures and solutions for common runtime exceptions and configurat
   ```csharp
   // Production:
   services.AddAuditing()
-          .UsePostgreSql(opts => opts.ConnectionFactory = ...);
+          .UsePostgreSql(opts => opts.ConnectionFactory = () => new NpgsqlConnection(connectionString));
 
   // Testing:
   services.AddAuditing()

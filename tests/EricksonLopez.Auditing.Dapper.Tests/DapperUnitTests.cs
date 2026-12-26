@@ -303,7 +303,7 @@ public sealed class DapperUnitTests
         var store = CreateStore(conn);
 
         Func<Task> act = async () => await store.QueryAsync(new AuditQuery { TenantId = default });
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("TenantId");
+        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("query");
     }
 
     [Fact]
@@ -320,7 +320,7 @@ public sealed class DapperUnitTests
         conn.ExecutedCommands.Should().HaveCount(1);
         var cmd = conn.ExecutedCommands[0];
         cmd.CommandText.Should().Contain("WHERE tenant_id = @TenantId");
-        cmd.CommandText.Should().Contain("ORDER BY id ASC");
+        cmd.CommandText.Should().Contain("ORDER BY occurred_at ASC, id ASC");
         cmd.CommandText.Should().Contain("LIMIT @Limit");
         cmd.Parameters["TenantId"].Value.Should().Be("tenant-solo");
     }
@@ -378,24 +378,22 @@ public sealed class DapperUnitTests
     }
 
     [Theory]
-    [InlineData(0, 2)]      // clamped to 1 -> Limit = 2
-    [InlineData(-5, 2)]     // clamped to 1 -> Limit = 2
-    [InlineData(50, 51)]    // 50 -> Limit = 51
-    [InlineData(1500, 1001)]// clamped to 1000 -> Limit = 1001
-    public async Task QueryAsync_PageSizeClamping_CalculatesExpectedLimit(int pageSize, int expectedLimit)
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(1001)]
+    [InlineData(1500)]
+    public async Task QueryAsync_PageSizeOutOfRange_ThrowsArgumentOutOfRangeException(int pageSize)
     {
         var conn = new FakeDbConnection();
         var store = CreateStore(conn);
-        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(Array.Empty<AuditRecord>()));
 
-        await store.QueryAsync(new AuditQuery
+        Func<Task> act = async () => await store.QueryAsync(new AuditQuery
         {
             TenantId = "tenant-a",
             PageSize = pageSize
         });
 
-        conn.ExecutedCommands.Should().HaveCount(1);
-        conn.ExecutedCommands[0].Parameters["Limit"].Value.Should().Be(expectedLimit);
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
 
     [Fact]
@@ -722,6 +720,127 @@ public sealed class DapperUnitTests
         conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(Array.Empty<AuditRecord>()));
         var queryResult = await store.QueryAsync(new AuditQuery { TenantId = "tenant-open" });
         queryResult.Records.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Extensions_UseDapper_AppliesDecoratorsAndRegistersInterfaces()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, TestAuditIntegrityProvider>();
+        services.AddSingleton<IAuditHashAlgorithm, HmacSha256AuditHashAlgorithm>();
+        services.AddSingleton<HmacAuditIntegrityService>();
+        services.AddAuditing()
+            .EnableSecurityAlerts()
+            .UseDapper(opt => opt.ConnectionFactory = () => new FakeDbConnection());
+
+        using var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.GetType().Name.Should().Contain("SecurityAlert");
+        sp.GetRequiredService<ITransactionalAuditStore>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditRecordWriter>().Should().BeSameAs(store);
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<DapperAuditIntegrityVerifier>();
+    }
+
+    [Fact]
+    public async Task QueryAsync_InvalidContinuationToken_And_InvalidDateRange_Throw()
+    {
+        var conn = new FakeDbConnection();
+        var store = CreateStore(conn);
+
+        Func<Task> badCursor = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-a",
+            ContinuationToken = "malformed-cursor"
+        });
+        await badCursor.Should().ThrowAsync<ArgumentException>();
+
+        Func<Task> badRange = async () => await store.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-a",
+            From = DateTimeOffset.UtcNow,
+            To = DateTimeOffset.UtcNow.AddMinutes(-10)
+        });
+        await badRange.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task AppendBatchAsync_MixedTenants_ThrowsInvalidOperationException()
+    {
+        var conn = new FakeDbConnection();
+        var store = CreateStore(conn);
+        var records = new[]
+        {
+            AuditRecordBuilder.BuildDefault("tenant-1"),
+            AuditRecordBuilder.BuildDefault("tenant-2")
+        };
+
+        Func<Task> act = async () => await store.AppendBatchAsync(records);
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task QueryAsync_And_GetByIdAsync_AnsiFetchFirstDialect_UsesFetchFirstSyntax()
+    {
+        var conn = new FakeDbConnection();
+        var store = new DapperAuditStore(new DapperAuditStoreOptions
+        {
+            ConnectionFactory = () => conn,
+            Dialect = DapperSqlDialect.AnsiFetchFirst
+        });
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(Array.Empty<AuditRecord>()));
+        await store.QueryAsync(new AuditQuery { TenantId = "tenant-ansi", PageSize = 15 });
+        conn.ExecutedCommands[0].CommandText.Should().Contain("FETCH FIRST @Limit ROWS ONLY;");
+        conn.ExecutedCommands[0].CommandText.Should().NotContain("LIMIT @Limit;");
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(Array.Empty<AuditRecord>()));
+        await store.GetByIdAsync(Guid.NewGuid(), "tenant-ansi");
+        conn.ExecutedCommands[1].CommandText.Should().Contain("FETCH FIRST 1 ROWS ONLY;");
+    }
+
+    [Fact]
+    public async Task Verifier_VerifyChainAsync_ValidChain_Subchain_TV05_And_KeyRotation_Work()
+    {
+        var hmac = new HmacAuditIntegrityService(new KeyedTestAuditIntegrityProvider(), new HmacSha256AuditHashAlgorithm());
+        var conn = new FakeDbConnection();
+        var verifier = new DapperAuditIntegrityVerifier(new DapperAuditStoreOptions { ConnectionFactory = () => conn }, hmac);
+
+        var r1 = AuditRecordBuilder.Create()
+            .WithTenant("tenant-ver")
+            .WithActor(AuditActorType.User, "u1", "User 1")
+            .WithAction("Create")
+            .WithResource("Doc", "1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-1")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithMetadata("k", "v")
+            .Build() with
+        { KeyId = "v2" };
+        var h1 = hmac.ComputeHash(r1, null);
+        r1 = r1 with { IntegrityHash = h1, PreviousHash = null };
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(r1));
+        var validRes = await verifier.VerifyChainAsync("tenant-ver", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        validRes.IsValid.Should().BeTrue();
+        validRes.VerifiedCount.Should().Be(1);
+
+        // Broken genesis (TV-05)
+        var broken = r1 with { PreviousHash = "orphan-prev", IntegrityHash = hmac.ComputeHash(r1, "orphan-prev") };
+        conn.ScalarResults.Enqueue(null);
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(broken));
+        var brokenRes = await verifier.VerifyChainAsync("tenant-ver", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        brokenRes.IsValid.Should().BeFalse();
+        brokenRes.FirstFailedRecordId.Should().Be(broken.Id);
+    }
+
+    private sealed class KeyedTestAuditIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 2, 2, 2, 2 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v2" ? new byte[] { 2, 2, 2, 2 } : new byte[] { 1, 1, 1, 1 };
     }
 }
 

@@ -2,17 +2,18 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 10 — Enterprise Architecture: Cryptographic HMAC Integrity, Forensic Tamper Detection,
-/// GDPR Protection, AuditRecordBuilder & TestAuditIntegrityProvider.
-/// </summary>
-public static class Level10_EnterpriseArchitecture
+public sealed class Level10_EnterpriseArchitecture : ILevel
 {
+    public int LevelNumber => 10;
+    public string Title => "Enterprise Architecture (HMAC Tamper Detection, Merkle Tree & GDPR)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -21,7 +22,7 @@ public static class Level10_EnterpriseArchitecture
         Console.WriteLine("================================================================================\n");
         Console.ResetColor();
 
-        // ── 1. Sensitive Data Redaction Pipeline (GDPR / PCI-DSS) ────────────────
+        // 1. Sensitive Data Redaction Pipeline (GDPR / PCI-DSS)
         Console.WriteLine("── 1. AuditSensitivityPipeline — Zero-Leakage GDPR / PCI-DSS ──");
         var config = new AuditConfiguration();
         config.GlobalFieldDenylist.Add("InternalTaxSecret");
@@ -51,7 +52,7 @@ public static class Level10_EnterpriseArchitecture
             }
         }
 
-        // ── 2. AuditRecordBuilder — Fluent Test Data Builder ─────────────────────
+        // 2. AuditRecordBuilder — Fluent Test Data Builder
         Console.WriteLine("\n── 2. AuditRecordBuilder — Fluent Record Construction (Testing) ──");
         Console.WriteLine("   AuditRecordBuilder in the Testing package enables fluent construction");
         Console.WriteLine("   of complete audit records with sensible defaults for unit tests.");
@@ -99,7 +100,7 @@ public static class Level10_EnterpriseArchitecture
             correlationId: "corr-quick");
         Console.WriteLine($"✓ AuditRecordBuilder.BuildDefault() — Actor: {quickRecord.Actor.Id}, Resource: {quickRecord.Resource.Type}/{quickRecord.Resource.Id}");
 
-        // ── 3. TestAuditIntegrityProvider — Key Provider for Tests ───────────────
+        // 3. TestAuditIntegrityProvider — Key Provider for Tests
         Console.WriteLine("\n── 3. TestAuditIntegrityProvider — HMAC Key Provider for Tests ──");
         Console.WriteLine($"   • DefaultKey (32 bytes): [{string.Join(",", TestAuditIntegrityProvider.DefaultKey[..6])}...]");
 
@@ -117,7 +118,7 @@ public static class Level10_EnterpriseArchitecture
         var defaultKey = testProvider.GetCurrentKey("tenant-generic");
         Console.WriteLine($"  • vault key[0] = {vaultKey.Span[0]}, default key[0] = {defaultKey.Span[0]} (distinct: {vaultKey.Span[0] != defaultKey.Span[0]})\n");
 
-        // ── 4. Cryptographic HMAC-SHA256 Chaining & Tamper Detection ─────────────
+        // 4. Cryptographic HMAC-SHA256 Chaining & Tamper Detection
         Console.WriteLine("── 4. Cryptographic HMAC-SHA256 Chaining (Audit Hash Chain) ──");
         var hmacService = new HmacAuditIntegrityService(testProvider, new HmacSha256AuditHashAlgorithm());
         const string tenantId = "tenant-compliance-vault";
@@ -152,7 +153,7 @@ public static class Level10_EnterpriseArchitecture
         Console.WriteLine($"\n✓ Verification of Legitimate Records: R1={valid1}, R2={valid2}");
         Console.ResetColor();
 
-        // ── 5. Forensic Tamper Detection ─────────────────────────────────────────
+        // 5. Forensic Tamper Detection
         Console.WriteLine("\n── 5. Forensic Tamper Attack Detection ──");
         Console.WriteLine("   Simulation: Database adversary alters ResourceId of Record 1...");
 
@@ -178,7 +179,7 @@ public static class Level10_EnterpriseArchitecture
         Console.WriteLine("  • OracleAuditIntegrityVerifier   (IAuditIntegrityVerifier)\n");
         Console.ResetColor();
 
-        // ── 6. GDPR Article 17 Crypto-Shredding (IAuditCryptoKeyProvider) ─────────
+        // 6. GDPR Article 17 Crypto-Shredding (IAuditCryptoKeyProvider)
         Console.WriteLine("── 6. GDPR Art. 17 Crypto-Shredding (IAuditCryptoKeyProvider) ──");
         var cryptoProvider = new ShowcaseCryptoKeyProvider();
         const string dataSubjectId = "usr-gdpr-customer-99";
@@ -202,7 +203,7 @@ public static class Level10_EnterpriseArchitecture
             Console.WriteLine("✓ Post-Shred Verification: KeyNotFoundException thrown. Subject PII is mathematically irrecoverable (Crypto-Shredded).\n");
         }
 
-        // ── 7. Cloud KMS Integration: Azure Key Vault (IAuditIntegrityProvider) ───
+        // 7. Cloud KMS Integration: Azure Key Vault (IAuditIntegrityProvider)
         Console.WriteLine("── 7. Cloud Key Management (EricksonLopez.Auditing.AzureKeyVault) ──");
         Console.WriteLine("   AzureKeyVaultIntegrityProvider retrieves cryptographic tenant keys from Azure Key Vault secrets.");
         Console.WriteLine("   • Type: EricksonLopez.Auditing.AzureKeyVault.AzureKeyVaultIntegrityProvider");

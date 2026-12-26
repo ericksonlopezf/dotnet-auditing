@@ -3,11 +3,17 @@ using System;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 0 — Conceptual: Core Principles, Philosophy & Canonical Domain Model
-/// </summary>
-public static class Level00_Conceptual
+public sealed class Level00_Conceptual : ILevel
 {
+    public int LevelNumber => 0;
+    public string Title => "Conceptual (Fundamentals, Philosophy & Architectural Boundaries)";
+
+    System.Threading.Tasks.Task ILevel.RunAsync()
+    {
+        Run();
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
     public static void Run()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -18,7 +24,7 @@ public static class Level00_Conceptual
 
         Console.WriteLine("1. What is EricksonLopez.Auditing?");
         Console.WriteLine("   A high-performance forensic and compliance audit library designed for");
-        Console.WriteLine("   .NET 8, .NET 9, and .NET 10, Native AOT-first, multi-tenant by design,");
+        Console.WriteLine("   .NET 10 LTS (net10.0), Native AOT-ready core, multi-tenant by design,");
         Console.WriteLine("   featuring an immutable canonical model and HMAC-SHA256 tamper evidence.\n");
 
         Console.WriteLine("2. Fundamental Invariant Answered:");
@@ -45,6 +51,6 @@ public static class Level00_Conceptual
         Console.WriteLine("   • Monotonic Ordering: Identifiers generated via RFC 9562 UUIDv7.");
         Console.WriteLine("   • Sensitive Data Protection: Global denylist masks passwords/tokens by default.");
         Console.WriteLine("   • Cryptographic Integrity: Tamper-evident HMAC-SHA256 hash chaining.");
-        Console.WriteLine("   • Zero Reflection at Runtime: 100% Native AOT & IL Trimming compatible.\n");
+        Console.WriteLine("   • Core Engine AOT Readiness: Abstractions, Core, Outbox, OpenTelemetry & Testing are Native AOT compatible.\n");
     }
 }

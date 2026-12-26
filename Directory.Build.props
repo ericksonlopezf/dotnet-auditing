@@ -1,34 +1,41 @@
 <!-- Copyright © Erickson Lopez. MIT License. -->
 <Project>
-  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" Condition="Exists($([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../')))" />
-
   <PropertyGroup>
-    <VersionPrefix>2.0.0</VersionPrefix>
+    <VersionPrefix>3.0.0</VersionPrefix>
     <VersionSuffix></VersionSuffix>
+    <RollForward Condition="$(MSBuildProjectDirectory.ToLower().Contains('tests'))">Major</RollForward>
 
     <Authors>Erickson Lopez</Authors>
     <Company>Erickson Lopez</Company>
-    <Copyright>Copyright © 2026 Erickson Lopez.</Copyright>
+    <Copyright>Copyright © Erickson Lopez. MIT License.</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://ericksonlopez.dev/auditing</PackageProjectUrl>
     <RepositoryUrl>https://github.com/ericksonlopezf/dotnet-auditing</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <CommonPackageTags>dotnet;csharp;auditing;audit-trail;change-tracking;compliance;security</CommonPackageTags>
+    <CommonPackageTags>dotnet;.net;csharp;open-source</CommonPackageTags>
     <PackageTags>$(CommonPackageTags)</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>
 
-    <LangVersion>latest</LangVersion>
+    <LangVersion>14.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <WarningLevel>5</WarningLevel>
-    <AnalysisLevel>latest-recommended</AnalysisLevel>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);NU1902;NU1903;NU1904</NoWarn>
+    <AnalysisLevel>10.0-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile Condition="$(MSBuildProjectDirectory.Contains('src'))">true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <EnableSourceControlManagerQueries>true</EnableSourceControlManagerQueries>
+    <WarnOnPackingNonPackableProject>false</WarnOnPackingNonPackableProject>
 
-    <!-- IsAotCompatible removed: Dapper v2.1.79 uses Reflection.Emit -->
-    <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == ''">true</EnableTrimAnalyzer>
+    <IsAotCompatible Condition="'$(IsAotCompatible)' == '' and !$(MSBuildProjectDirectory.Contains('tests')) and !$(MSBuildProjectDirectory.Contains('benchmarks')) and !$(MSBuildProjectDirectory.Contains('samples')) and !$(MSBuildProjectDirectory.Contains('Analyzer'))">true</IsAotCompatible>
+    <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == '' and '$(IsAotCompatible)' != 'false' and !$(MSBuildProjectDirectory.Contains('tests')) and !$(MSBuildProjectDirectory.Contains('benchmarks')) and !$(MSBuildProjectDirectory.Contains('samples')) and !$(MSBuildProjectDirectory.Contains('Analyzer'))">true</EnableTrimAnalyzer>
 
     <!-- SourceLink and Symbol Packaging -->
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
@@ -36,9 +43,15 @@
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
 
-    <!-- Assembly Signing -->
-    <SignAssembly Condition="Exists('$(MSBuildThisFileDirectory)EricksonLopez.Auditing.snk')">true</SignAssembly>
-    <AssemblyOriginatorKeyFile Condition="Exists('$(MSBuildThisFileDirectory)EricksonLopez.Auditing.snk')">$(MSBuildThisFileDirectory)EricksonLopez.Auditing.snk</AssemblyOriginatorKeyFile>
+    <!-- Assembly Signing (Standard 2A: full RSA-2048 keypair in EricksonLopez.Auditing.snk, PublicKeyToken=e883f1b2f994ca89; Stryker disables SignAssembly to avoid CS7027) -->
+    <SignAssembly Condition="'$(STRYKER_MUTATION_RUN)' == 'true' or '$(StrykerMutationRun)' == 'true'">false</SignAssembly>
+    <SignAssembly Condition="'$(STRYKER_MUTATION_RUN)' != 'true' and '$(StrykerMutationRun)' != 'true' and Exists('$(MSBuildThisFileDirectory)EricksonLopez.Auditing.snk')">true</SignAssembly>
+    <PublicSign>false</PublicSign>
+    <AssemblyOriginatorKeyFile Condition="'$(SignAssembly)' == 'true' and Exists('$(MSBuildThisFileDirectory)EricksonLopez.Auditing.snk')">$(MSBuildThisFileDirectory)EricksonLopez.Auditing.snk</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile Condition="'$(SignAssembly)' != 'true'"></AssemblyOriginatorKeyFile>
+    <PublicKey Condition="'$(SignAssembly)' == 'true'">0024000004800000140100000602000000240000525341310008000001000100ed6e5004b856c8c8d21f286cc624b67d95bb55dc7e0c0abb80dbb3371953c7a326c4ff6e8860d9ecf47d8795a13b5ca078a6d2c0baa499aeb6faf30e214d90493d713768660bfce5c82fc44c19fc4b301e94d32ae630f62783d4edaba4bb6af55941dac3c8d54357f8b700013de43087c18babdd7d539a8a2fd758c531aafb3c46eec1b3c4c814d7ffd8f099295ae8daa7c529d75e19633957a3b1b2b07d072da0d7841a5e71efc803a2d909b64d092c89c90ac5e82a57f8717056a039f057c7a2139e5a0f47ee4bb05058babc972ecccbb4b5ac48b3c4704e77be3a793720a7dbd5d160dae11575fa2915a872f844f6877bdd4a6a494b0988e6bd89e5733bd0</PublicKey>
+    <PublicKey Condition="'$(SignAssembly)' != 'true'"></PublicKey>
+    <DefineConstants Condition="'$(SignAssembly)' == 'true'">$(DefineConstants);SIGN_ASSEMBLY</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsPackable)' != 'false'">

@@ -1,10 +1,12 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using AwesomeAssertions;
@@ -189,7 +191,7 @@ public sealed class OpenTelemetryDecoratorTests
 
             var metric = measurements.Should().Contain(m => m.Name == "audit.records_appended").Which;
             metric.Value.Should().Be(1L);
-            metric.Tags[AuditActivitySource.Tags.TenantId].Should().Be("tenant-a");
+            metric.Tags.Should().NotContainKey(AuditActivitySource.Tags.TenantId);
             metric.Tags["audit.outcome"].Should().Be("Success");
 
             measurements.Should().Contain(m => m.Name == "audit.append.duration_ms");
@@ -240,7 +242,7 @@ public sealed class OpenTelemetryDecoratorTests
 
             var metric = measurements.Should().Contain(m => m.Name == "audit.records_failed").Which;
             metric.Value.Should().Be(1L);
-            metric.Tags[AuditActivitySource.Tags.TenantId].Should().Be("tenant-err");
+            metric.Tags.Should().NotContainKey(AuditActivitySource.Tags.TenantId);
             metric.Tags["audit.outcome"].Should().Be("Failure");
 
             measurements.Should().Contain(m => m.Name == "audit.append.duration_ms");
@@ -318,7 +320,7 @@ public sealed class OpenTelemetryDecoratorTests
 
             var metric = measurements.Should().Contain(m => m.Name == "audit.records_appended").Which;
             metric.Value.Should().Be(2L);
-            metric.Tags[AuditActivitySource.Tags.TenantId].Should().Be("t1");
+            metric.Tags.Should().NotContainKey(AuditActivitySource.Tags.TenantId);
 
             measurements.Should().Contain(m => m.Name == "audit.append.duration_ms");
         }
@@ -365,7 +367,7 @@ public sealed class OpenTelemetryDecoratorTests
 
             var metric = measurements.Should().Contain(m => m.Name == "audit.records_failed").Which;
             metric.Value.Should().Be(1L);
-            metric.Tags[AuditActivitySource.Tags.TenantId].Should().Be("t1");
+            metric.Tags.Should().NotContainKey(AuditActivitySource.Tags.TenantId);
 
             measurements.Should().Contain(m => m.Name == "audit.append.duration_ms");
         }
@@ -406,7 +408,7 @@ public sealed class OpenTelemetryDecoratorTests
 
             var metric = measurements.Should().Contain(m => m.Name == "audit.queries_executed").Which;
             metric.Value.Should().Be(1L);
-            metric.Tags[AuditActivitySource.Tags.TenantId].Should().Be("t1");
+            metric.Tags.Should().NotContainKey(AuditActivitySource.Tags.TenantId);
 
             measurements.Should().Contain(m => m.Name == "audit.query.duration_ms");
         }
@@ -478,7 +480,7 @@ public sealed class OpenTelemetryDecoratorTests
 
             var metric = measurements.Should().Contain(m => m.Name == "audit.integrity_verifications").Which;
             metric.Value.Should().Be(1L);
-            metric.Tags[AuditActivitySource.Tags.TenantId].Should().Be("tenant-1");
+            metric.Tags.Should().NotContainKey(AuditActivitySource.Tags.TenantId);
             metric.Tags["audit.verification_valid"].Should().Be(shouldPass);
         }
     }
@@ -569,6 +571,313 @@ public sealed class OpenTelemetryDecoratorTests
 
         builder.Services.Should().Contain(d => d.ServiceType == typeof(IAuditStore) && d.ImplementationType == typeof(FakeAuditStore));
         builder.Services.Count(d => d.ServiceType == typeof(IAuditStore) && d.ImplementationFactory != null).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AppendBatchAsync_MixedTenants_AttributesActivityAsMixed()
+    {
+        var store = new FakeAuditStore();
+        using var decorator = new OpenTelemetryAuditStoreDecorator(store);
+        var captured = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == AuditActivitySource.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = captured.Add,
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var r1 = EricksonLopez.Auditing.Testing.AuditRecordBuilder.BuildDefault(tenantId: "tenant-1");
+        var r2 = EricksonLopez.Auditing.Testing.AuditRecordBuilder.BuildDefault(tenantId: "tenant-2");
+
+        await decorator.AppendBatchAsync(new[] { r1, r2 });
+
+        var activity = captured.Single(a => a.OperationName == "Audit.AppendBatch");
+        activity.GetTagItem(AuditActivitySource.Tags.TenantId).Should().Be("mixed");
+    }
+
+    [Fact]
+    public async Task AppendAsync_UndefinedExecutionPlane_DoesNotThrowAndRecordsUnknown()
+    {
+        var store = new FakeAuditStore();
+        using var decorator = new OpenTelemetryAuditStoreDecorator(store);
+        var captured = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == AuditActivitySource.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = captured.Add,
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var invalidContext = new AuditContext(new TenantId("t-plane"), "TestSource");
+        typeof(AuditContext)
+            .GetField("_executionPlane", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(invalidContext, (AuditExecutionPlane)99);
+        var invalidPlaneRecord = EricksonLopez.Auditing.Testing.AuditRecordBuilder.BuildDefault(tenantId: "t-plane") with
+        {
+            Context = invalidContext,
+        };
+
+        await decorator.AppendAsync(invalidPlaneRecord);
+
+        var activity = captured.Single(a => a.OperationName == "Audit.Append");
+        activity.GetTagItem("audit.execution_plane").Should().Be("UNKNOWN");
+    }
+
+    [Fact]
+    public async Task AppendAsync_WithIncludeTenantIdInMetricsEnabled_IncludesTenantTagOnMetric()
+    {
+        var store = new FakeAuditStore();
+        using var decorator = new OpenTelemetryAuditStoreDecorator(
+            store,
+            new AuditingOpenTelemetryOptions { IncludeTenantIdInMetrics = true });
+
+        var recorded = new List<(string Instrument, long Value, KeyValuePair<string, object?>[] Tags)>();
+        using var meterListener = new MeterListener();
+        meterListener.InstrumentPublished = (inst, l) =>
+        {
+            if (inst.Meter.Name == AuditActivitySource.ActivitySourceName)
+                l.EnableMeasurementEvents(inst);
+        };
+        meterListener.SetMeasurementEventCallback<long>((inst, val, tags, _) =>
+            recorded.Add((inst.Name, val, tags.ToArray())));
+        meterListener.Start();
+
+        await decorator.AppendAsync(EricksonLopez.Auditing.Testing.AuditRecordBuilder.BuildDefault(tenantId: "tenant-opt-in"));
+
+        var countMetric = recorded.Last(m => m.Instrument == "audit.records_appended");
+        countMetric.Tags.ToDictionary(k => k.Key, k => k.Value)[AuditActivitySource.Tags.TenantId].Should().Be("tenant-opt-in");
+    }
+
+    [Fact]
+    public async Task Decorator_ForwardsTransactionalChainHeadAndDisposal()
+    {
+        var inner = new FakeTransactionalAuditStore();
+        var decorator = new OpenTelemetryAuditStoreDecorator(inner);
+
+        ((ITransactionalAuditStore)decorator).Should().NotBeNull();
+        var head = await decorator.GetLatestIntegrityHashAsync(new TenantId("t1"), null!, null);
+        head.Should().Be("tx-head-hash");
+
+        await decorator.DisposeAsync();
+        inner.DisposedAsyncCount.Should().Be(1);
+    }
+
+    [Fact]
+    public void AddOpenTelemetryInstrumentation_WhenIntegrityVerifierRegistered_DecoratesVerifier()
+    {
+        var builder = new FakeAuditBuilder();
+        builder.Services.AddSingleton<IAuditStore, FakeAuditStore>();
+        builder.Services.AddSingleton<IAuditIntegrityVerifier, FakeIntegrityVerifier>();
+
+        builder.AddOpenTelemetryInstrumentation();
+
+        using var sp = builder.Services.BuildServiceProvider();
+        var verifier = sp.GetRequiredService<IAuditIntegrityVerifier>();
+        verifier.Should().BeOfType<OpenTelemetryAuditIntegrityVerifierDecorator>();
+    }
+
+    [Fact]
+    public async Task M6CH001_StoreDecorator_IsolatesThrowingActivityListenerAndMeterListenerCallbacks()
+    {
+        var inner = new FakeAuditStore();
+        using var decorator = new OpenTelemetryAuditStoreDecorator(inner);
+        var baseRecord = EricksonLopez.Auditing.Testing.AuditRecordBuilder.BuildDefault(tenantId: "tenant-otel-chaos");
+
+        using var throwingActivityListener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == AuditActivitySource.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = _ => throw new InvalidOperationException("Simulated ActivityStarted fault"),
+            ActivityStopped = _ => throw new InvalidOperationException("Simulated ActivityStopped fault"),
+        };
+        ActivitySource.AddActivityListener(throwingActivityListener);
+
+        using var throwingMeterListener = new MeterListener();
+        throwingMeterListener.InstrumentPublished = (inst, l) =>
+        {
+            if (inst.Meter.Name == AuditActivitySource.ActivitySourceName)
+                l.EnableMeasurementEvents(inst);
+        };
+        throwingMeterListener.SetMeasurementEventCallback<long>((_, _, _, _) =>
+            throw new InvalidOperationException("Simulated MeterListener long fault"));
+        throwingMeterListener.SetMeasurementEventCallback<double>((_, _, _, _) =>
+            throw new InvalidOperationException("Simulated MeterListener double fault"));
+        throwingMeterListener.Start();
+
+        await decorator.AppendAsync(baseRecord);
+        await decorator.AppendBatchAsync(new[] { baseRecord, baseRecord });
+        var result = await decorator.QueryAsync(new AuditQuery { TenantId = new TenantId("tenant-otel-chaos"), PageSize = 10 });
+
+        inner.Appended.Should().HaveCount(3);
+        result.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task M6CH001_VerifierDecorator_IsolatesThrowingActivityListenerAndMeterListenerCallbacks()
+    {
+        var verifier = new OpenTelemetryAuditIntegrityVerifierDecorator(new FakeIntegrityVerifier { ShouldPass = true });
+
+        using var throwingActivityListener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == AuditActivitySource.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = _ => throw new InvalidOperationException("Simulated ActivityStarted fault"),
+            ActivityStopped = _ => throw new InvalidOperationException("Simulated ActivityStopped fault"),
+        };
+        ActivitySource.AddActivityListener(throwingActivityListener);
+
+        using var throwingMeterListener = new MeterListener();
+        throwingMeterListener.InstrumentPublished = (inst, l) =>
+        {
+            if (inst.Meter.Name == AuditActivitySource.ActivitySourceName)
+                l.EnableMeasurementEvents(inst);
+        };
+        throwingMeterListener.SetMeasurementEventCallback<long>((_, _, _, _) =>
+            throw new InvalidOperationException("Simulated MeterListener fault"));
+        throwingMeterListener.Start();
+
+        var result = await verifier.VerifyChainAsync("tenant-otel-verify", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        result.IsValid.Should().BeTrue();
+        result.VerifiedCount.Should().Be(10);
+    }
+
+    [Fact]
+    public async Task OpenTelemetry_MutationKillers_EnrichFallbackDisposalErrorMetricsAndDiIdempotency()
+    {
+        // 1. EnrichCurrentActivity edge cases (null record, null Activity.Current, undefined enums, Impersonation tickets/sessions)
+        ((AuditRecord)null!).EnrichCurrentActivity();
+        var recFull = EricksonLopez.Auditing.Testing.AuditRecordBuilder.Create()
+            .WithTenant("t-otel-rich")
+            .WithExecutionPlane(AuditExecutionPlane.Bootstrap)
+            .WithOrganizationId("org-42")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(AuditImpersonation.ForSupportSession("sup-1", "TKT-9", "Investigate", "sess-7"))
+            .Build();
+        recFull.EnrichCurrentActivity(); // Safe with Activity.Current == null
+
+        var invalidActorCtxRecord = recFull with
+        {
+            Actor = new AuditActor(AuditActorType.User, "u1"),
+        };
+        var capturedActs = new List<Activity>();
+        using (var actListener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == AuditActivitySource.ActivitySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = capturedActs.Add,
+        })
+        {
+            ActivitySource.AddActivityListener(actListener);
+            var recordedLong = new List<(string Name, Dictionary<string, object?> Tags)>();
+            var recordedDouble = new List<string>();
+            using var meterListener = new MeterListener();
+            meterListener.InstrumentPublished = (inst, l) =>
+            {
+                if (inst.Meter.Name == AuditActivitySource.ActivitySourceName)
+                    l.EnableMeasurementEvents(inst);
+            };
+            meterListener.SetMeasurementEventCallback<long>((inst, _, tags, _) =>
+            {
+                var dict = new Dictionary<string, object?>();
+                foreach (var kv in tags) dict[kv.Key] = kv.Value;
+                recordedLong.Add((inst.Name, dict));
+            });
+            meterListener.SetMeasurementEventCallback<double>((inst, _, _, _) => recordedDouble.Add(inst.Name));
+            meterListener.Start();
+
+            var inner = new FakeAuditStore();
+            using var decWithTenantMetrics = new OpenTelemetryAuditStoreDecorator(inner, new AuditingOpenTelemetryOptions { IncludeTenantIdInMetrics = true });
+            using var decDefault = new OpenTelemetryAuditStoreDecorator(inner);
+
+            // Success batch with mixed tenants + IncludeTenantIdInMetrics = true + Privileged record
+            var rPlain = EricksonLopez.Auditing.Testing.AuditRecordBuilder.BuildDefault(tenantId: "t-plain");
+            await decWithTenantMetrics.AppendBatchAsync(new[] { recFull, rPlain });
+            recordedLong.Should().Contain(m => m.Name == "audit.privileged_security_records");
+            recordedLong.Should().Contain(m => m.Name == "audit.records_appended" && Equals(m.Tags[AuditActivitySource.Tags.TenantId], "mixed"));
+
+            // Empty batch early return
+            await decWithTenantMetrics.AppendBatchAsync(Array.Empty<AuditRecord>());
+            await decDefault.QueryAsync(new AuditQuery { TenantId = new TenantId("t-plain"), PageSize = 5 });
+            await decWithTenantMetrics.QueryAsync(new AuditQuery { TenantId = new TenantId("t-plain"), PageSize = 5 });
+
+            // Failure paths record failure metrics & error status
+            inner.ShouldThrowOnAppend = true;
+            Func<Task> failAppend = () => decWithTenantMetrics.AppendAsync(recFull).AsTask();
+            await failAppend.Should().ThrowAsync<InvalidOperationException>();
+
+            inner.ShouldThrowOnAppendBatch = true;
+            Func<Task> failBatch = () => decWithTenantMetrics.AppendBatchAsync(new[] { recFull }).AsTask();
+            await failBatch.Should().ThrowAsync<InvalidOperationException>();
+
+            inner.ShouldThrowOnQuery = true;
+            Func<Task> failQuery = () => decWithTenantMetrics.QueryAsync(new AuditQuery { TenantId = new TenantId("t-plain"), PageSize = 5 }).AsTask();
+            await failQuery.Should().ThrowAsync<InvalidOperationException>();
+
+            recordedLong.Should().Contain(m => m.Name == "audit.records_failed");
+            recordedDouble.Should().Contain("audit.query.duration_ms");
+
+            // Non-chain-head-provider inner store fallback
+            inner.ShouldThrowOnQuery = false;
+            (await decDefault.GetLatestIntegrityHashAsync(new TenantId("t-plain"))).Should().BeNull();
+        }
+
+        // Verify DI idempotency + ImplementationFactory + ImplementationInstance + configure delegate for both Store & Verifier
+        var builder = new FakeAuditBuilder();
+        builder.Services.AddSingleton<IAuditStore>(_ => new FakeAuditStore());
+        builder.Services.AddSingleton<IAuditIntegrityVerifier>(new FakeIntegrityVerifier());
+        builder.AddOpenTelemetryInstrumentation(opts => opts.IncludeTenantIdInMetrics = true);
+        builder.AddOpenTelemetryInstrumentation(); // Idempotent second call
+
+        using var sp = builder.Services.BuildServiceProvider();
+        sp.GetRequiredService<IAuditStore>().Should().BeOfType<OpenTelemetryAuditStoreDecorator>();
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<OpenTelemetryAuditIntegrityVerifierDecorator>();
+
+        // Sync Dispose forwards cleanly
+        var disposableInner = new FakeTransactionalAuditStore();
+        using var syncDec = new OpenTelemetryAuditStoreDecorator(disposableInner);
+        syncDec.Dispose();
+
+        // Verifier with IncludeTenantIdInMetrics = true & throwing inner verifier
+        var throwingVerifier = new ThrowingIntegrityVerifier();
+        var otelThrowingVerifier = new OpenTelemetryAuditIntegrityVerifierDecorator(throwingVerifier, new AuditingOpenTelemetryOptions { IncludeTenantIdInMetrics = true });
+        Func<Task> verifyFail = () => otelThrowingVerifier.VerifyChainAsync("t1", DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow).AsTask();
+        await verifyFail.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    private sealed class ThrowingIntegrityVerifier : IAuditIntegrityVerifier
+    {
+        public ValueTask<AuditIntegrityVerificationResult> VerifyChainAsync(string tenantId, DateTimeOffset from, DateTimeOffset until, CancellationToken cancellationToken = default)
+            => ValueTask.FromException<AuditIntegrityVerificationResult>(new InvalidOperationException("Verifier failed"));
+    }
+
+    private sealed class FakeTransactionalAuditStore : FakeAuditStore, ITransactionalAuditStore, ITransactionalAuditChainHeadProvider, IDisposable, IAsyncDisposable
+    {
+        public int DisposedAsyncCount { get; private set; }
+
+        public ValueTask AppendAsync(AuditRecord record, IDbConnection connection, IDbTransaction? transaction = null, CancellationToken cancellationToken = default)
+        {
+            Appended.Add(record);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask AppendBatchAsync(IReadOnlyList<AuditRecord> records, IDbConnection connection, IDbTransaction? transaction = null, CancellationToken cancellationToken = default)
+        {
+            Appended.AddRange(records);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<string?> GetLatestIntegrityHashAsync(TenantId tenantId, IDbConnection connection, IDbTransaction? transaction = null, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<string?>("tx-head-hash");
+
+        public void Dispose() { }
+
+        public ValueTask DisposeAsync()
+        {
+            DisposedAsyncCount++;
+            return ValueTask.CompletedTask;
+        }
     }
 
     public sealed class AlternativeAuditStore : FakeAuditStore { }

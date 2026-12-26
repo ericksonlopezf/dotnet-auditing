@@ -2,7 +2,7 @@
   "stryker-config": {
     "project": "EricksonLopez.Auditing.AzureKeyVault.csproj",
     "test-projects": [
-      "tests/EricksonLopez.Auditing.Tests/EricksonLopez.Auditing.Tests.csproj"
+      "EricksonLopez.Auditing.Tests/EricksonLopez.Auditing.Tests.csproj"
     ],
     "mutate": [
       "**/*.cs",

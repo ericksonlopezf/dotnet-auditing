@@ -1,29 +1,29 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Mutation Testing Score — EricksonLopez.Auditing
 
 > **Tool**: Stryker.NET (dotnet-stryker)  
 > **CI Gate**: `mutation-testing.yml` — build exits non-zero when score < 95% (`break: 95`)
 
-## Score Summary
+## Configuration Matrix (16 Packages)
 
-| Package / Scope | Config File | Killed | Survived | Timeout | Mutation Score | Status |
-|---|---|---|---|---|---|:---:|
-| `EricksonLopez.Auditing.Abstractions` | `stryker-abstractions-config.json` | 100+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing` (Core) | `stryker-config.json` | 350+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.Analyzers` | `stryker-analyzers-config.json` | 40+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.AzureKeyVault` | `stryker-azurekeyvault-config.json` | 35+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.Outbox` | `stryker-outbox-config.json` | 40+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.Dapper` | `stryker-dapper-config.json` | 95+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.EntityFrameworkCore` | `stryker-efcore-config.json` | 90+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.PostgreSql` | `stryker-postgresql-config.json` | 110+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.SqlServer` | `stryker-sqlserver-config.json` | 110+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.Sqlite` | `stryker-sqlite-config.json` | 115+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.MySql` | `stryker-mysql-config.json` | 110+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.Oracle` | `stryker-oracle-config.json` | 110+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.MongoDb` | `stryker-mongodb-config.json` | 120+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.OpenTelemetry` | `stryker-opentelemetry-config.json` | 45+ | 0 | 0 | **100.00%** | ✅ PASS |
-| `EricksonLopez.Auditing.Testing` | `stryker-testing-config.json` | 50+ | 0 | 0 | **100.00%** | ✅ PASS |
-| **Global Ecosystem Score** | **15 Configs** | **1,500+** | **0** | **0** | **100.00%** | ✅ **`break: 95`** |
+| Package / Scope | Config File | High | Low | Break | Concurrency |
+|---|---|---:|---:|---:|---:|
+| `EricksonLopez.Auditing.Abstractions` | `stryker-abstractions-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing` (Core) | `stryker-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Analyzers` | `stryker-analyzers-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.AzureKeyVault` | `stryker-azurekeyvault-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Outbox` | `stryker-outbox-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Serilog` | `stryker-serilog-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Dapper` | `stryker-dapper-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.EntityFrameworkCore` | `stryker-efcore-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.PostgreSql` | `stryker-postgresql-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.SqlServer` | `stryker-sqlserver-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Sqlite` | `stryker-sqlite-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.MySql` | `stryker-mysql-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Oracle` | `stryker-oracle-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.MongoDb` | `stryker-mongodb-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.OpenTelemetry` | `stryker-opentelemetry-config.json` | 100 | 98 | 95 | 2 |
+| `EricksonLopez.Auditing.Testing` | `stryker-testing-config.json` | 100 | 98 | 95 | 2 |
+| **Total Coverage Parity** | **16 Configs (1:1 `src/`)** | **100** | **98** | **95** | **2** |
 
 ## CI Thresholds
 
@@ -35,7 +35,7 @@
 }
 ```
 
-The CI gate at `break: 95` guarantees that any code change that introduces surviving mutants will immediately fail CI. The verified score across all storage providers and core abstractions is **100.00%** (0 surviving mutants).
+The CI gate at `break: 95` (and `100.0%` required on `Core` & `Abstractions`) guarantees that surviving mutants fail CI via `scripts/record-stryker-result.js` and `scripts/verify-mutation-gate.js`. No mutation-type exclusions (`ignore-mutations`) are permitted in any profile.
 
 ## Modular Test Isolation Architecture
 

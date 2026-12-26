@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Getting Started with EricksonLopez.Auditing
 
 Complete step-by-step onboarding guide to integrating `EricksonLopez.Auditing` from scratch into a production-grade enterprise application.
@@ -100,7 +99,7 @@ CREATE TABLE IF NOT EXISTS audit.records (
     id UUID NOT NULL,
     occurred_at TIMESTAMPTZ NOT NULL,
     tenant_id TEXT NOT NULL,
-    actor_type INT NOT NULL,
+    actor_type SMALLINT NOT NULL,
     actor_id TEXT NOT NULL,
     actor_name TEXT,
     action_code TEXT NOT NULL,
@@ -108,17 +107,29 @@ CREATE TABLE IF NOT EXISTS audit.records (
     resource_id TEXT NOT NULL,
     aggregate_type TEXT,
     aggregate_id TEXT,
-    outcome INT NOT NULL,
+    outcome SMALLINT NOT NULL,
     source TEXT NOT NULL,
     correlation_id TEXT,
     causation_id TEXT,
     request_id TEXT,
-    ip_address TEXT,
+    ip_address VARCHAR(45),
     user_agent TEXT,
+    idempotency_key TEXT,
     error_code TEXT,
-    changes_json JSONB,
+    execution_plane SMALLINT NOT NULL DEFAULT 0,
+    organization_id TEXT,
+    security_classification SMALLINT NOT NULL DEFAULT 0,
+    impersonator_type SMALLINT,
+    impersonator_id TEXT,
+    impersonator_name TEXT,
+    impersonation_justification TEXT,
+    impersonation_ticket TEXT,
+    impersonation_session_id TEXT,
+    metadata JSONB,
+    changes JSONB,
     integrity_hash TEXT,
     previous_hash TEXT,
+    key_id TEXT,
     PRIMARY KEY (id, occurred_at)
 ) PARTITION BY RANGE (occurred_at);
 
@@ -141,6 +152,12 @@ using System.Security.Claims;
 using EricksonLopez.Auditing;
 using Microsoft.AspNetCore.Http;
 
+// Register in DI:
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddAuditing()
+    .UseActorProvider<HttpContextAuditActorProvider>()
+    .UsePostgreSql(opts => opts.ConnectionFactory = () => new NpgsqlConnection(connectionString));
+
 public sealed class HttpContextAuditActorProvider : IAuditActorProvider
 {
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -153,7 +170,7 @@ public sealed class HttpContextAuditActorProvider : IAuditActorProvider
     public AuditActor GetCurrentActor()
     {
         var user = _httpContextAccessor.HttpContext?.User;
-        if (user is null || !user.Identity?.IsAuthenticated == true)
+        if (user?.Identity?.IsAuthenticated != true)
         {
             return AuditActor.Anonymous;
         }
@@ -168,12 +185,6 @@ public sealed class HttpContextAuditActorProvider : IAuditActorProvider
         return new AuditActor(AuditActorType.User, userId, name);
     }
 }
-
-// Register in DI:
-builder.Services.AddHttpContextAccessor();
-builder.Services.AddAuditing()
-    .UseActorProvider<HttpContextAuditActorProvider>()
-    .UsePostgreSql(opts => ...);
 ```
 
 ---

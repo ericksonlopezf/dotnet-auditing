@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS audit.records (
     correlation_id  TEXT,
     causation_id    TEXT,
     request_id      TEXT,
-    ip_address      INET,
+    ip_address      VARCHAR(45),
     user_agent      TEXT,
     idempotency_key TEXT,
 
@@ -73,12 +73,25 @@ CREATE TABLE IF NOT EXISTS audit.records (
     outcome         SMALLINT        NOT NULL,   -- AuditOutcome enum value
     error_code      TEXT,                       -- Non-sensitive error category only
 
+    -- Security plane, organization scope & delegated impersonation (v3.1+)
+    execution_plane             SMALLINT        NOT NULL DEFAULT 0, -- AuditExecutionPlane enum value
+    organization_id             TEXT,
+    security_classification     SMALLINT        NOT NULL DEFAULT 0, -- AuditSecurityClassification enum value
+    impersonator_type           SMALLINT,
+    impersonator_id             TEXT,
+    impersonator_name           TEXT,
+    impersonation_justification TEXT,
+    impersonation_ticket        TEXT,
+    impersonation_session_id    TEXT,
+    metadata                    JSONB,
+
     -- Changes (JSONB — flexible, queryable)
     changes         JSONB,
 
     -- Integrity chain
     integrity_hash  TEXT,           -- HMAC-SHA256 of this record + previous_hash
     previous_hash   TEXT,           -- IntegrityHash of the preceding record in tenant chain
+    key_id          TEXT,           -- Optional HMAC key version/identifier for rotation (AUD-0047)
 
     CONSTRAINT pk_audit_records PRIMARY KEY (id, occurred_at)  -- partition key must be in PK
 )
@@ -119,10 +132,57 @@ CREATE INDEX IF NOT EXISTS ix_audit_records_correlation
 CREATE INDEX IF NOT EXISTS ix_audit_records_action_outcome
     ON audit.records (tenant_id, action_code, outcome, occurred_at DESC);
 
--- Integrity chain index (prevents forks)
-CREATE UNIQUE INDEX IF NOT EXISTS ix_audit_chain
-    ON audit.records (tenant_id, previous_hash)
+-- Integrity chain auxiliary table + trigger (enforces global cross-partition uniqueness
+-- on (tenant_id, previous_hash) and single genesis per tenant, preventing TV-13 chain forks)
+CREATE TABLE IF NOT EXISTS audit.chain_links (
+    tenant_id     TEXT NOT NULL,
+    previous_hash TEXT NULL,
+    record_id     UUID NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ix_audit_chain_links_prev
+    ON audit.chain_links (tenant_id, previous_hash)
     WHERE previous_hash IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS ix_audit_chain_links_genesis
+    ON audit.chain_links (tenant_id)
+    WHERE previous_hash IS NULL;
+
+CREATE OR REPLACE FUNCTION audit.fn_enforce_chain_link()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.integrity_hash IS NOT NULL THEN
+        INSERT INTO audit.chain_links (tenant_id, previous_hash, record_id)
+        VALUES (NEW.tenant_id, NEW.previous_hash, NEW.id);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS tr_audit_records_enforce_chain_link ON audit.records;
+CREATE TRIGGER tr_audit_records_enforce_chain_link
+    BEFORE INSERT ON audit.records
+    FOR EACH ROW
+    EXECUTE FUNCTION audit.fn_enforce_chain_link();
+
+-- Append-only immutability trigger (blocks UPDATE and DELETE at the database engine layer)
+CREATE OR REPLACE FUNCTION audit.fn_deny_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'Audit records are immutable and append-only (% is forbidden on audit.records).', TG_OP
+        USING ERRCODE = '42501';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS tr_audit_records_append_only ON audit.records;
+CREATE TRIGGER tr_audit_records_append_only
+    BEFORE UPDATE OR DELETE ON audit.records
+    FOR EACH ROW
+    EXECUTE FUNCTION audit.fn_deny_mutation();
 
 -- ── Row-Level Security ────────────────────────────────────────────────────────
 
@@ -162,7 +222,39 @@ CREATE POLICY audit_reader_cross_tenant
 
 GRANT USAGE ON SCHEMA audit TO audit_app_role, audit_reader_role;
 GRANT SELECT, INSERT ON audit.records TO audit_app_role;
+GRANT SELECT, INSERT ON audit.chain_links TO audit_app_role;
 GRANT SELECT ON audit.records TO audit_reader_role;
+GRANT SELECT ON audit.chain_links TO audit_reader_role;
+
+-- ── Subject Encryption Keys (GDPR Art. 17 Crypto-Shredding, tenant-isolated) ─
+
+CREATE TABLE IF NOT EXISTS audit.subject_encryption_keys (
+    tenant_id           TEXT        NOT NULL,
+    subject_id          TEXT        NOT NULL,
+    wrapped_dek         BYTEA       NULL,
+    kms_key_uri         TEXT        NOT NULL,
+    key_version         INT         NOT NULL DEFAULT 1,
+    is_shredded         BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at          TIMESTAMPTZ NOT NULL,
+    shredded_at         TIMESTAMPTZ NULL,
+    shredded_by_user_id UUID        NULL,
+    shred_reason        TEXT        NULL,
+    version             INT         NOT NULL DEFAULT 1,
+    PRIMARY KEY (tenant_id, subject_id)
+);
+
+ALTER TABLE audit.subject_encryption_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit.subject_encryption_keys FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS audit_subject_keys_tenant_isolation ON audit.subject_encryption_keys;
+CREATE POLICY audit_subject_keys_tenant_isolation
+    ON audit.subject_encryption_keys
+    FOR ALL
+    USING (tenant_id = current_setting('audit.tenant_id', true))
+    WITH CHECK (tenant_id = current_setting('audit.tenant_id', true));
+
+GRANT SELECT, INSERT, UPDATE ON audit.subject_encryption_keys TO audit_app_role;
+GRANT SELECT ON audit.subject_encryption_keys TO audit_reader_role;
 
 -- ── Comments ─────────────────────────────────────────────────────────────────
 

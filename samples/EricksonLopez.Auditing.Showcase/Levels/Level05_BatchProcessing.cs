@@ -3,17 +3,18 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 5 — Batch Processing: Bulk Inserts, Concurrency,
-/// Tenant Constraints & InMemoryAuditStore Test Helpers.
-/// </summary>
-public static class Level05_BatchProcessing
+public sealed class Level05_BatchProcessing : ILevel
 {
+    public int LevelNumber => 5;
+    public string Title => "Batch Processing (High-Throughput Buffering & Transactional Outbox)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -65,18 +66,18 @@ public static class Level05_BatchProcessing
         Console.WriteLine($"✓ AppendBatchAsync ({batchCount} records) completed in {sw.Elapsed.TotalMilliseconds:F2} ms.");
         Console.ResetColor();
 
-        // ── InMemoryAuditStore helpers — ForTenant() ─────────────────────────────
+        // InMemoryAuditStore helpers — ForTenant()
         Console.WriteLine("\n2. InMemoryAuditStore.ForTenant() — In-memory tenant filtering:");
         var tenantRecords = inMemoryStore.ForTenant(tenantId);
         Console.WriteLine($"   • ForTenant(\"{tenantId}\"): {tenantRecords.Count} records.");
 
-        // ── InMemoryAuditStore helpers — ForActor() ──────────────────────────────
+        // InMemoryAuditStore helpers — ForActor()
         Console.WriteLine("\n3. InMemoryAuditStore.ForActor() — In-memory actor filtering:");
         var actorRecords = inMemoryStore.ForActor("service-worker-1");
         Console.WriteLine($"   • ForActor(\"service-worker-1\"): {actorRecords.Count} records.");
         Console.WriteLine($"   • Total records in store: {inMemoryStore.Count}");
 
-        // ── InMemoryAuditStore helpers — Clear() ─────────────────────────────────
+        // InMemoryAuditStore helpers — Clear()
         Console.WriteLine("\n4. InMemoryAuditStore.Clear() — Reset between test cycles:");
         Console.WriteLine($"   • Records before Clear(): {inMemoryStore.Count}");
         inMemoryStore.Clear();
@@ -85,7 +86,7 @@ public static class Level05_BatchProcessing
         Console.WriteLine("   ⚠ Clear() purges all in-memory records. Useful for test isolation.");
         Console.ResetColor();
 
-        // ── Multi-Tenant Batch Architectural Constraint ─────────────────────────
+        // Multi-Tenant Batch Architectural Constraint
         Console.WriteLine("\n5. Multi-Tenant Safety Invariant in Batches:");
         Console.WriteLine("   Rule: All records within a batch must belong to the SAME tenant.");
 
@@ -132,7 +133,7 @@ public static class Level05_BatchProcessing
             Console.ResetColor();
         }
 
-        // ── 6. Asynchronous Buffered Processing (BufferedAuditStoreDecorator) ─────
+        // 6. Asynchronous Buffered Processing (BufferedAuditStoreDecorator)
         Console.WriteLine("\n6. Asynchronous Channel Buffering (BufferedAuditStoreDecorator):");
         var bufferTargetStore = new InMemoryAuditStore();
         var bufferOptions = new BufferedAuditStoreOptions
@@ -165,7 +166,7 @@ public static class Level05_BatchProcessing
             Console.WriteLine($"  • Buffer Configuration: Capacity={bufferOptions.Capacity}, BatchSize={bufferOptions.BatchSize}, FlushInterval={bufferOptions.FlushInterval.TotalMilliseconds}ms");
         }
 
-        // ── 7. Transactional Outbox Pattern (OutboxAuditStore & IOutboxMessageService) ──
+        // 7. Transactional Outbox Pattern (OutboxAuditStore & IOutboxMessageService)
         Console.WriteLine("\n7. Transactional Outbox Pattern (EricksonLopez.Auditing.Outbox):");
         var outboxService = new ShowcaseOutboxMessageService();
         var outboxStore = new EricksonLopez.Auditing.Outbox.OutboxAuditStore(outboxService);

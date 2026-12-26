@@ -1,6 +1,7 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace EricksonLopez.Auditing.Dapper;
 
@@ -11,8 +12,8 @@ public static class DapperAuditExtensions
     /// <param name="builder">The audit builder instance being configured.</param>
     /// <param name="configure">A delegate to configure the Dapper audit store options.</param>
     /// <returns>The <see cref="IAuditBuilder"/> instance for fluent chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/></exception>
-    /// <exception cref="InvalidOperationException"><see cref="DapperAuditStoreOptions.ConnectionFactory"/> was not configured</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="configure"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException"><see cref="DapperAuditStoreOptions.ConnectionFactory"/> was not configured.</exception>
     /// <example>
     /// <code>
     /// services.AddAuditing()
@@ -40,7 +41,14 @@ public static class DapperAuditExtensions
         }
 
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton<IAuditStore, DapperAuditStore>();
+        builder.UseStore<DapperAuditStore>();
+        builder.Services.Replace(ServiceDescriptor.Singleton<IAuditRecordWriter>(
+            sp => sp.GetRequiredService<IAuditStore>()));
+        builder.Services.Replace(ServiceDescriptor.Singleton<ITransactionalAuditStore>(
+            sp => (ITransactionalAuditStore)sp.GetRequiredService<IAuditStore>()));
+        builder.Services.AddSingleton<DapperAuditIntegrityVerifier>();
+        builder.Services.TryAddSingleton<IAuditIntegrityVerifier>(
+            sp => sp.GetRequiredService<DapperAuditIntegrityVerifier>());
 
         return builder;
     }

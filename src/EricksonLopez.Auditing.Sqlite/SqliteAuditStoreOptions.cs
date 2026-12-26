@@ -18,8 +18,21 @@ public sealed partial class SqliteAuditStoreOptions
     /// </summary>
     public Func<IDbConnection> ConnectionFactory { get; set; } = null!;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether extended multi-plane (<c>execution_plane</c>), organization (<c>organization_id</c>),
+    /// security classification (<c>security_classification</c>), delegated impersonation, <c>key_id</c>, and <c>metadata</c> columns are persisted and queried.
+    /// </summary>
+    /// <value>
+    /// <see langword="true"/> to persist and query the v3.0.0 extended security schema (<c>002_security_plane_and_impersonation.sql</c>); <see langword="false"/> only when targeting legacy v2.0 tables.
+    /// The default value is <see langword="true"/>.
+    /// </value>
+    public bool IncludeExtendedSecurityColumns { get; set; } = true;
+
     /// <summary>Gets or sets the table name where audit records are stored.</summary>
-    /// <exception cref="ArgumentException"><paramref name="value"/> is <see langword="null"/>, empty, white space, or not a valid SQL identifier</exception>
+    /// <value>
+    /// A valid non-empty SQL identifier matching <c>^[a-zA-Z_][a-zA-Z0-9_]*$</c>. The default value is <c>audit_records</c>.
+    /// </value>
+    /// <exception cref="ArgumentException"><paramref name="value"/> is <see langword="null"/>, empty, white space, or not a valid SQL identifier.</exception>
     public string Table
     {
         get => _table;

@@ -16,6 +16,7 @@
     <Project Path="src/EricksonLopez.Auditing.SqlServer/EricksonLopez.Auditing.SqlServer.csproj" />
     <Project Path="src/EricksonLopez.Auditing.Sqlite/EricksonLopez.Auditing.Sqlite.csproj" />
     <Project Path="src/EricksonLopez.Auditing.Testing/EricksonLopez.Auditing.Testing.csproj" />
+    <Project Path="src/EricksonLopez.Auditing.Serilog/EricksonLopez.Auditing.Serilog.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/EricksonLopez.Auditing.Tests/EricksonLopez.Auditing.Tests.csproj" />
@@ -33,6 +34,7 @@
     <Project Path="tests/EricksonLopez.Auditing.IntegrationTests/EricksonLopez.Auditing.IntegrationTests.csproj" />
     <Project Path="tests/EricksonLopez.Auditing.AotSmokeTest/EricksonLopez.Auditing.AotSmokeTest.csproj" />
     <Project Path="tests/EricksonLopez.Auditing.Analyzers.Tests/EricksonLopez.Auditing.Analyzers.Tests.csproj" />
+    <Project Path="tests/EricksonLopez.Auditing.Serilog.Tests/EricksonLopez.Auditing.Serilog.Tests.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/EricksonLopez.Auditing.Benchmarks/EricksonLopez.Auditing.Benchmarks.csproj" />

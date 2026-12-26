@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 namespace EricksonLopez.Auditing.Tests.Common;
 
 [JsonSerializable(typeof(List<FakeChangeDto>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [ExcludeFromCodeCoverage]
 internal sealed partial class FakeDbJsonContext : JsonSerializerContext

@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0012: Cloud KMS Integration and GDPR Crypto-Shredding (`IAuditCryptoKeyProvider`)
 
 ## Status
@@ -14,19 +13,19 @@ Enterprise compliance standards mandate strict security for cryptographic keys u
 
 ## Decision
 1. **Azure Key Vault HSM Key Provider (`EricksonLopez.Auditing.AzureKeyVault`)**:
-   - Introduce `AzureKeyVaultIntegrityProvider` implementing `IAuditIntegrityProvider` and `IAuditCryptoKeyProvider`.
-   - Fetches tenant-scoped secret keys directly from Azure Key Vault using managed identity (`Azure.Identity`), eliminating hardcoded keys and enabling automated rotation.
+   - Introduce `AzureKeyVaultIntegrityProvider` implementing `IAuditIntegrityProvider` and `AzureKeyVaultCryptoKeyProvider` implementing `IAuditCryptoKeyProvider`.
+   - Fetches tenant-scoped and subject-scoped secret keys directly from Azure Key Vault using managed identity (`Azure.Identity`), eliminating hardcoded keys and enabling versioned key rotation.
 2. **Crypto-Shredding Pattern via `IAuditCryptoKeyProvider`**:
-   - Provide `IAuditCryptoKeyProvider` with key retrieval (`GetKeyAsync`) and explicit key destruction (`ShredKeyAsync`).
-   - Sensitive personal identifiers and PII changes are encrypted using subject-specific or tenant-specific encryption keys.
-   - When an erasure request is processed, the subject's encryption key is cryptographically shredded via `ShredKeyAsync`.
+   - Provide `IAuditCryptoKeyProvider` with key retrieval (`GetEncryptionKeyAsync`) and explicit key destruction (`ShredKeyAsync`).
+   - Sensitive personal identifiers and PII changes are encrypted using per-subject AES-256-GCM keys scoped to `(TenantId, Actor.Id)` with canonical AAD binding `(TenantId, SubjectId, RecordId, Field)`.
+   - When an erasure request is processed, the subject's encryption key is cryptographically shredded via `ShredKeyAsync` (soft-deleted + purged in Azure Key Vault, or wiped in `PostgreSqlKmsAuditKeyProvider`).
    - The encrypted payload in historical audit records becomes permanently unrecoverable ciphertext, satisfying GDPR Article 17 requirements without deleting rows, modifying byte sequences, or breaking the HMAC-SHA256 hash chain.
 
 ## Consequences
 
 ### Positive
 * Hardware-security module (HSM) backed audit key protection in cloud environments.
-* Seamless regulatory reconciliation: satisfies GDPR Article 17 "Right to Erasure" while preserving SOC2/PCI-DSS immutable forensic chains.
+* Regulatory reconciliation: satisfies GDPR Article 17 "Right to Erasure" while preserving SOC2/PCI-DSS immutable forensic chains.
 * Zero broken hash links during privacy compliance operations.
 * Multi-tenant secret segregation supported natively.
 

@@ -1,152 +1,478 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Changelog
 
 All notable changes to the `EricksonLopez.Auditing` ecosystem will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [2.0.0] — 2026-09-23
+## [3.0.0] - 2026-12-26
 
-### 💥 Breaking Changes
+### Breaking Changes
 
-- **Domain & Strongly-Typed Multi-Tenancy (`AuditContext.TenantId` & `AuditQuery.TenantId`)**:
-  - **What changed:** Property and constructor parameter `TenantId` in `AuditContext` and `AuditQuery` changed from `string` to `TenantId` (readonly record struct).
-  - **Previous state (v1.0.0):** `public sealed record AuditContext(string TenantId, string Source, ...)` and `public required string TenantId { get; init; }`.
-  - **Current state (v2.0.0):** `public sealed record AuditContext(TenantId TenantId, string Source, ...)` and `public required TenantId TenantId { get; init; }`.
-  - **Affected:** Consumers instantiating `AuditContext` or `AuditQuery` via reflection, object mappers, or positional record deconstruction expecting `string`.
-  - **Impact:** Compilation error `CS1503` / `CS0029` on type assignments and positional deconstructions.
-  - **Migration:** Update calls to instantiate `new TenantId("id")` or leverage the implicit conversion operator from `string`.
+- **BC-016: Pure `.NET 10 LTS` (`net10.0`) Target Framework Baseline (Removal of `net8.0` and `net9.0`)**
+  - **Component**: `src/EricksonLopez.Auditing.Abstractions/EricksonLopez.Auditing.Abstractions.csproj` (`src/EricksonLopez.Auditing.Abstractions/EricksonLopez.Auditing.Abstractions.csproj:1-15`) and all 11 sibling runtime/testing packages (`EricksonLopez.Auditing.Analyzers` targets `netstandard2.0`)
+  - **Previous State**: All 12 published `2.0.0` packages multi-targeted `net8.0;net9.0;net10.0`.
+  - **Current State**: All runtime, adapter, observability, and testing packages target `net10.0` exclusively (`LangVersion=14.0`, `AnalysisLevel=10.0-recommended`, `System.Threading.Lock`, `Convert.ToHexStringLower`, BCL `Guid.CreateVersion7`); `net8.0` and `net9.0` TFMs are removed.
+  - **Impact**: Consuming applications targeting `net8.0` or `net9.0` fail NuGet restore (`NU1202`) when upgrading to `3.0.0`.
+  - **Migration**: Upgrade consuming projects to `<TargetFramework>net10.0</TargetFramework>` before adopting `3.0.0` (see [`docs/migration-v3.md`](docs/migration-v3.md)).
+    ```xml
+    <!-- Before -->
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
 
-- **System Tenant Constant in Context (`AuditContext.SystemTenantId`)**:
-  - **What changed:** `SystemTenantId` changed from a compile-time constant literal `const string` to an immutable static field `static readonly TenantId`.
-  - **Previous state (v1.0.0):** `public const string SystemTenantId = "system";`.
-  - **Current state (v2.0.0):** `public static readonly TenantId SystemTenantId = new TenantId("system");`.
-  - **Affected:** Code with constant `switch/case` statements or compile-time attributes, as well as binaries compiled against v1.0.0 without recompilation.
-  - **Impact:** Causes runtime `MissingFieldException` for assemblies compiled against v1.0.0 and compilation error `CS0150` in `case AuditContext.SystemTenantId:` statements.
-  - **Migration:** Replace constant `case` statements with conditional guards `if (context.TenantId == AuditContext.SystemTenantId)` or pattern matching with `when`, or access `AuditContext.SystemTenantId.Value`.
+    <!-- After -->
+    <TargetFramework>net10.0</TargetFramework>
+    ```
 
-- **Keyset Pagination: Removal of `AuditQuery.AfterRecordId`**:
-  - **What changed:** Removed property `AfterRecordId` (`Guid?`) in favor of opaque continuation cursor `ContinuationToken` (`string?`).
-  - **Previous state (v1.0.0):** `public Guid? AfterRecordId { get; init; }`.
-  - **Current state (v2.0.0):** Property removed. New property: `public string? ContinuationToken { get; init; }`.
-  - **Affected:** Any query consumer or presentation layer implementing pagination based on `Guid` record identifiers.
-  - **Impact:** Compilation error `CS0117: 'AuditQuery' does not contain a definition for 'AfterRecordId'`.
-  - **Migration:** Supply the opaque base64 cursor token received from `AuditQueryResult.NextPageToken` into `AuditQuery.ContinuationToken`.
+- **BC-017: `IAuditStore` Segregated into `IAuditRecordWriter` and `IAuditRecordReader` (`MissingMethodException` / `CS0539`)**
+  - **Component**: `IAuditStore`, `IAuditRecordWriter`, `IAuditRecordReader` (`src/EricksonLopez.Auditing.Abstractions/IAuditStore.cs:1-7`)
+  - **Previous State**: `IAuditStore` declared `AppendAsync`, `AppendBatchAsync`, `QueryAsync`, and `StreamAsync` directly on the `IAuditStore` interface.
+  - **Current State**: `AppendAsync` and `AppendBatchAsync` moved to `IAuditRecordWriter`, and `QueryAsync` and `StreamAsync` moved to `IAuditRecordReader`, with `public interface IAuditStore : IAuditRecordWriter, IAuditRecordReader`.
+  - **Impact**: Pre-compiled `2.0.0` assemblies invoking `IAuditStore` members via `callvirt IAuditStore::*` throw `MissingMethodException`, and explicit interface implementations (`ValueTask IAuditStore.AppendAsync(...)`) fail compilation (`CS0539`).
+  - **Migration**: Recompile consumers against `3.0.0`, replace explicit `IAuditStore.*` interface implementations with `IAuditRecordWriter.*` / `IAuditRecordReader.*`, and inject `IAuditRecordWriter` for write-only consumers (such as `OutboxAuditStore`).
+    ```csharp
+    // Before: Explicit IAuditStore interface implementation or direct v2.0.0 binary call
+    using System.Threading;
+    using System.Threading.Tasks;
+    using EricksonLopez.Auditing;
+    public sealed class CustomStore : IAuditStore
+    {
+        ValueTask IAuditStore.AppendAsync(AuditRecord record, CancellationToken ct) => ValueTask.CompletedTask;
+    }
 
-- **Keyset Pagination: Removal of `AuditQueryResult.NextCursorId`**:
-  - **What changed:** Removed property and record parameter `NextCursorId` (`Guid?`), replaced by `NextPageToken` (`string?`).
-  - **Previous state (v1.0.0):** `public sealed record AuditQueryResult(IReadOnlyList<AuditRecord> Records, Guid? NextCursorId, bool HasMore)`.
-  - **Current state (v2.0.0):** `public sealed record AuditQueryResult(IReadOnlyList<AuditRecord> Records, string? NextPageToken, bool HasMore)`.
-  - **Affected:** Consumers reading `result.NextCursorId` or deconstructing the positional record tuple expecting `Guid?`.
-  - **Impact:** Compilation error `CS1061: 'AuditQueryResult' does not contain a definition for 'NextCursorId'` and tuple assignment mismatches.
-  - **Migration:** Access `result.NextPageToken` (`string?`) to retrieve the continuation token for the subsequent page.
+    // After: Implement segregated IAuditRecordWriter / IAuditRecordReader contracts
+    using System.Threading;
+    using System.Threading.Tasks;
+    using EricksonLopez.Auditing;
+    public sealed class CustomWriter(IAuditRecordWriter writer)
+    {
+        public ValueTask WriteAsync(AuditRecord record, CancellationToken ct) => writer.AppendAsync(record, ct);
+    }
+    ```
 
-- **Query Contract: Strongly-Typed TenantId in `AuditQuery.TenantId`**:
-  - **What changed:** The required `TenantId` property on `AuditQuery` now requires the `TenantId` struct value object.
-  - **Previous state (v1.0.0):** `public required string TenantId { get; init; }`.
-  - **Current state (v2.0.0):** `public required TenantId TenantId { get; init; }`.
-  - **Affected:** Query invocations initializing `AuditQuery` explicitly or via dynamic binding.
-  - **Impact:** Type incompatibility in object initializers and reflection APIs.
-  - **Migration:** Initialize with `TenantId = new TenantId("tenant-key")` or directly assign an existing `TenantId` instance.
+- **BC-018: `AuditQueryResult` and `AuditContext` Positional Record Expansions (`CP0002` Binary ABI & Deconstruction Break)**
+  - **Component**: `AuditQueryResult` (`src/EricksonLopez.Auditing.Abstractions/AuditQueryResult.cs:12-16`) and `AuditContext` (`src/EricksonLopez.Auditing.Abstractions/AuditContext.cs:23-69`)
+  - **Previous State**: `AuditQueryResult` exposed a 3-parameter positional constructor and 3-element `Deconstruct`; `AuditContext` exposed an 8-parameter `Deconstruct`.
+  - **Current State**: `AuditQueryResult` replaced its 3-parameter constructor and `Deconstruct` with 4-parameter signatures adding `long? TotalCount = null`; `AuditContext` replaced its 8-parameter `Deconstruct` with a 9-parameter `Deconstruct` adding `out IReadOnlyDictionary<string, string>? Metadata`.
+  - **Impact**: Pre-compiled `2.0.0` binaries calling `AuditQueryResult..ctor(3)` or `Deconstruct(3/8)` throw `MissingMethodException`, and positional deconstructions fail compilation (`CS8132`).
+  - **Migration**: Recompile consumers against `3.0.0` and update 3-element `AuditQueryResult` and 8-element `AuditContext` deconstructions.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    var (records, nextToken, hasMore) = await store.QueryAsync(query, ct);
 
-- **Integrity SPI Interface Signature (`IAuditIntegrityProvider`)**:
-  - **What changed:** The `GetCurrentKey` method on public interface `IAuditIntegrityProvider` changed its parameter from `string` to `TenantId`.
-  - **Previous state (v1.0.0):** `ReadOnlyMemory<byte> GetCurrentKey(string tenantId);`.
-  - **Current state (v2.0.0):** `ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId);`.
-  - **Affected:** All external or custom classes implementing `IAuditIntegrityProvider`.
-  - **Impact:** Compilation error `CS0535: does not implement interface member 'IAuditIntegrityProvider.GetCurrentKey(TenantId)'`.
-  - **Migration:** Update method signature in custom implementations to `public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId)`.
+    // After
+    using EricksonLopez.Auditing;
+    var (records, nextToken, hasMore, totalCount) = await store.QueryAsync(query, ct);
+    ```
 
-- **Removal of Synchronous `AuditSensitivityPipeline.Apply` Method**:
-  - **What changed:** Removed public synchronous method `Apply(IReadOnlyList<AuditChange>? changes)`.
-  - **Previous state (v1.0.0):** `public IReadOnlyList<AuditChange>? Apply(IReadOnlyList<AuditChange>? changes)`.
-  - **Current state (v2.0.0):** Method removed. Replaced by `public ValueTask<IReadOnlyList<AuditChange>?> ApplyAsync(IReadOnlyList<AuditChange>? changes, string tenantId, CancellationToken cancellationToken = default)` and `public ValueTask<AuditRecord> SanitizeAsync(AuditRecord record, CancellationToken cancellationToken = default)`.
-  - **Affected:** Consumers executing in-memory change sanitization synchronously.
-  - **Impact:** Compilation error `CS1061: 'AuditSensitivityPipeline' does not contain a definition for 'Apply'`.
-  - **Migration:** Replace invocations with `await pipeline.ApplyAsync(changes, tenantId)` or `await pipeline.SanitizeAsync(record)`.
+- **BC-019: `DapperAuditStore` Binary Constructor Signature Expansion (`CP0002`)**
+  - **Component**: `DapperAuditStore` (`src/EricksonLopez.Auditing.Dapper/DapperAuditStore.cs:26-33`)
+  - **Previous State**: Exposed a 1-parameter constructor `DapperAuditStore(DapperAuditStoreOptions options)`.
+  - **Current State**: Replaced the 1-parameter `.ctor` with `DapperAuditStore(DapperAuditStoreOptions options, IAuditSensitivityPipeline? sensitivityPipeline = null)` without preserving the 1-parameter binary `.ctor`.
+  - **Impact**: Pre-compiled `2.0.0` assemblies invoking `new DapperAuditStore(options)` without recompilation throw `MissingMethodException`.
+  - **Migration**: Recompile assemblies referencing `EricksonLopez.Auditing.Dapper` against `3.0.0`.
+    ```csharp
+    // Before: Binary bound to 2.0.0 1-parameter DapperAuditStore(options)
+    using EricksonLopez.Auditing.Dapper;
+    var store = new DapperAuditStore(options);
 
-- **Cryptographic Restructuring of Canonical Hash (`HmacAuditIntegrityService`)**:
-  - **What changed:** HMAC-SHA256 calculation redesigned from a 9-field pipe-delimited format (`|`) to a length-prefixed binary format (`length~value|`) spanning 20+ fields, incorporating alphabetically sorted `Changes`, `Source`, `DisplayName`, `AggregateType`, `AggregateId`, `ErrorCode`, `CorrelationId`, `CausationId`, `RequestId`, `IpAddress`, and `UserAgent`.
-  - **Previous state (v1.0.0):** Basic hash over 9 header metadata fields excluding change deltas and extended context metadata.
-  - **Current state (v2.0.0):** Comprehensive forensic hash guaranteeing end-to-end non-repudiation over the entire evidence payload.
-  - **Affected:** All organizations verifying records generated under v1.0.0 using `IAuditIntegrityVerifier` or `HmacAuditIntegrityService.VerifyRecord`.
-  - **Impact:** **Cryptographic Incompatibility:** Historical records generated in v1.0.0 will fail verification in v2.0.0, falsely flagging records as corrupted or tampered (`IsValid = false`).
-  - **Migration:** Implement a dual-verification strategy validating against the canonical v1 format for records persisted prior to v2.0.0 migration.
+    // After: Recompile against 3.0.0 (optional IAuditSensitivityPipeline parameter supported)
+    using EricksonLopez.Auditing;
+    using EricksonLopez.Auditing.Dapper;
+    var store = new DapperAuditStore(options, sensitivityPipeline: null);
+    ```
 
-- **Automatic Truncation of Oversized Text Values (`MaxStringLength`)**:
-  - **What changed:** Introduced payload length bounding in `AuditSensitivityPipeline` to prevent large-object-heap (LOH) memory exhaustion attacks and database column overflow exceptions.
-  - **Previous state (v1.0.0):** `OldValue` and `NewValue` strings were stored unconstrained regardless of payload size.
-  - **Current state (v2.0.0):** Values exceeding `AuditConfiguration.MaxStringLength` (default: 4000 characters) are truncated to 4000 characters with suffix `"[TRUNCATED]"`.
-  - **Affected:** Systems auditing large text payloads (documents, legal contracts, large JSON documents).
-  - **Impact:** Silent truncation of trailing content in audited change deltas.
-  - **Migration:** Configure `AuditConfiguration.MaxStringLength` (up to 8192) in DI registration, or store large payloads in blob storage auditing only their content hash or URI.
+- **BC-020: `EricksonLopez.Auditing.EntityFrameworkCore` Upgraded to `Microsoft.EntityFrameworkCore` `10.0.16`**
+  - **Component**: `EricksonLopez.Auditing.EntityFrameworkCore` (`src/EricksonLopez.Auditing.EntityFrameworkCore/EricksonLopez.Auditing.EntityFrameworkCore.csproj:1-22`)
+  - **Previous State**: `2.0.0` NuGet package depended on `Microsoft.EntityFrameworkCore` and `Microsoft.EntityFrameworkCore.Relational` `9.0.2`.
+  - **Current State**: Depends on `Microsoft.EntityFrameworkCore` and `Microsoft.EntityFrameworkCore.Relational` `10.0.16`.
+  - **Impact**: Host applications pinned to EF Core `9.x` encounter NuGet downgrade errors (`NU1605`) or EF Core `10.x` breaking changes upon upgrade.
+  - **Migration**: Upgrade host application EF Core packages (`Microsoft.EntityFrameworkCore*`) to `10.0.16` or later.
+    ```xml
+    <!-- Before -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.2" />
 
-- **Strict Validation Invariants on Domain Models**:
-  - **What changed:** Domain types `AuditActor`, `AuditResource`, and `AuditContext` now throw `ArgumentException` if initialized with null, empty, or whitespace strings.
-  - **Previous state (v1.0.0):** No whitespace validation was performed on constructor parameters or init properties.
-  - **Current state (v2.0.0):** `ArgumentException.ThrowIfNullOrWhiteSpace` enforced on `AuditActor.Id`, `AuditResource.Type`, `AuditResource.Id`, and `AuditContext.Source`.
-  - **Affected:** Integrations passing empty strings to represent placeholder resources or anonymous actors without using the `AuditActor.Anonymous` singleton.
-  - **Impact:** Runtime `ArgumentException`.
-  - **Migration:** Ensure resource, actor, and source identifiers contain valid non-empty strings, or leverage `AuditActor.Anonymous`.
+    <!-- After -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    ```
 
-- **Required `idempotency_key` Column in SQL Persistence Adapters**:
-  - **What changed:** Relational storage adapters (`PostgreSqlAuditStore`, `SqlServerAuditStore`, `MySqlAuditStore`, `OracleAuditStore`, `SqliteAuditStore`) incorporated `idempotency_key` into their `INSERT` and `SELECT` statements.
-  - **Previous state (v1.0.0):** Database schema did not include or query `idempotency_key`.
-  - **Current state (v2.0.0):** All SQL statements reference and populate `idempotency_key`.
-  - **Affected:** All production databases created with v1.0.0 DDL scripts.
-  - **Impact:** Immediate failure during `AppendAsync` and `QueryAsync` due to SQL error (*column "idempotency_key" does not exist*).
-  - **Migration:** Execute schema migration DDL `ALTER TABLE audit_records ADD idempotency_key VARCHAR(128) NULL;` on existing databases prior to upgrading to v2.0.0.
+- **BC-021: Extended Security Plane Columns Required by Default (`IncludeExtendedSecurityColumns = true`)**
+  - **Component**: `*AuditStoreOptions` and `002_security_plane_and_impersonation.sql` (`src/EricksonLopez.Auditing.PostgreSql/Migrations/002_security_plane_and_impersonation.sql:1-40`)
+  - **Previous State**: `2.0.0` relational tables and EF Core `AuditRecordEntity` did not include `execution_plane`, `organization_id`, `security_classification`, `impersonator_*`, `key_id`, or `metadata` columns.
+  - **Current State**: `IncludeExtendedSecurityColumns` defaults to `true` across all 6 relational providers (`PostgreSql`, `SqlServer`, `MySql`, `Oracle`, `Sqlite`, `Dapper`), and `AuditRecordEntity` maps all 11 new columns.
+  - **Impact**: Existing `2.0.0` databases fail SQL `INSERT`/`SELECT` commands (*column does not exist*) until `002_security_plane_and_impersonation.sql` is executed or `IncludeExtendedSecurityColumns = false` is set.
+  - **Migration**: Apply `002_security_plane_and_impersonation.sql` per provider prior to rollout, or set `IncludeExtendedSecurityColumns = false` during rolling deployments.
+    ```csharp
+    // Before: Targeting unmigrated v2.0.0 table throws missing-column SQL errors by default
+    using EricksonLopez.Auditing.PostgreSql;
+    var options = new PostgreSqlAuditStoreOptions { ConnectionFactory = factory };
 
-- **Unique Constraint for Fork Prevention in Forensic Hash Chain**:
-  - **What changed:** Added unique constraint and filtered index on `(tenant_id, previous_hash)` across relational database migrations.
-  - **Previous state (v1.0.0):** No uniqueness constraint existed for previous hash pointers.
-  - **Current state (v2.0.0):** Migrations apply filtered unique index (`WHERE previous_hash IS NOT NULL`).
-  - **Affected:** Existing databases containing orphan records or hash collisions in `previous_hash`.
-  - **Impact:** Migration script failure if duplicate previous hashes exist; potential unique constraint violations (`1062` / `2601`) if two concurrent uncoordinated writers attempt to commit the same predecessor without outbox or channel buffering.
-  - **Migration:** Deduplicate historical collisions before applying the unique index constraint.
+    // After: Apply 002_security_plane_and_impersonation.sql, or disable extended columns during rolling upgrades
+    using EricksonLopez.Auditing.PostgreSql;
+    var options = new PostgreSqlAuditStoreOptions
+    {
+        ConnectionFactory = factory,
+        IncludeExtendedSecurityColumns = false
+    };
+    ```
 
-- **SQL Identifier Validation in Storage Provider Options**:
-  - **What changed:** `Table` and `Schema` properties on storage options (`DapperAuditStoreOptions`, `PostgreSqlAuditStoreOptions`, `SqlServerAuditStoreOptions`, etc.) validate input against regex `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-  - **Previous state (v1.0.0):** Any string was accepted without sanitization.
-  - **Current state (v2.0.0):** Strings containing dots, brackets, spaces, or special characters are rejected.
-  - **Affected:** Consumers configuring compound identifiers such as `options.Table = "custom.audit_records"`.
-  - **Impact:** `ArgumentException` during options initialization.
-  - **Migration:** Specify schema in `options.Schema` and table name in `options.Table` independently.
+- **BC-022: `HmacAuditIntegrityService` Canonical Framing Incorporates `KeyId` (`key1#`) and Security Plane (`sec1#`) After Pre-HMAC Sanitization**
+  - **Component**: `HmacAuditIntegrityService`, `SensitivityAuditStoreDecorator` (`src/EricksonLopez.Auditing.Abstractions/HmacAuditIntegrityService.cs:237-266`)
+  - **Previous State**: `KeyId`, `ExecutionPlane`, `OrganizationId`, `SecurityClassification`, and `Impersonation` were absent from HMAC canonical framing, and manual decorator ordering could sanitize fields after hash signing.
+  - **Current State**: `HmacAuditIntegrityService` appends `sec1#` (when extended security fields are populated) and `key1#` (when `KeyId` is set), and `SensitivityAuditStoreDecorator` / `IntegrityAuditStoreDecorator` sanitize and encrypt sensitive fields prior to HMAC signing.
+  - **Impact**: Records carrying `KeyId`, extended security plane attributes, or sanitized/encrypted fields produce digests incompatible with nodes running `2.0.0` verification logic.
+  - **Migration**: Upgrade all verifier nodes to `3.0.0` and ensure `SensitivityAuditStoreDecorator` executes outside `IntegrityAuditStoreDecorator` (automatic via `AddAuditing()`).
+    ```csharp
+    // Before: Manual decorator stacking could sanitize after HMAC computation
+    using EricksonLopez.Auditing;
+    IAuditStore store = new IntegrityAuditStoreDecorator(innerStore, hmacService);
 
-- **Major Dependency Upgrades for Infrastructure & Data Connectors**:
-  - **What changed:** Core infrastructure and connector dependencies upgraded to latest major versions: `Microsoft.Data.SqlClient` (5.2.2 → 7.0.2), `Npgsql` (9.0.4 → 10.0.3), `Microsoft.Data.Sqlite` (9.0.2 → 10.0.11), `Microsoft.Extensions.DependencyInjection` (9.0.7 → 10.0.11), and introduction of `Polly.Core` (8.7.0).
-  - **Previous state (v1.0.0):** Compiled against .NET 8 / .NET 9 dependencies.
-  - **Current state (v2.0.0):** Optimized for .NET 10 and modern database driver standards.
-  - **Affected:** Host applications with strict driver version locking or legacy connection strings (e.g. strict TLS encryption defaults in SqlClient v7).
-  - **Impact:** Dependency resolution conflicts (diamond dependencies) or behavioral changes in connection negotiation.
-  - **Migration:** Upgrade host application references and review connection strings against driver requirements.
+    // After: Let AddAuditing() compose pre-HMAC sanitization and integrity chaining deterministically
+    using EricksonLopez.Auditing;
+    using Microsoft.Extensions.DependencyInjection;
+    services.AddAuditing(cfg => cfg.EnableIntegrityChain = true);
+    ```
 
-- **Native AOT and Trimming Compatibility Boundaries**:
-  - **What changed:** Removed global `<IsAotCompatible>` directive from `Directory.Build.props` (due to `Reflection.Emit` constraints in Dapper 2.1.79) and explicitly scoped Native AOT guarantees.
-  - **Previous state (v1.0.0):** `<IsAotCompatible>` was enabled globally across all packages.
-  - **Current state (v2.0.0):** Native AOT is guaranteed for Abstractions, Core, Analyzers, SQLite, and PostgreSQL; EF Core and MongoDB are explicitly excluded due to driver runtime reflection constraints.
-  - **Affected:** Applications compiled with Native AOT (`PublishAot=true`) consuming EF Core or MongoDB for audit persistence.
-  - **Impact:** Compilation/trimming warnings and AOT publication failures.
-  - **Migration:** Use AOT-certified storage adapters (PostgreSQL, SQLite, or Dapper with source generation) for Native AOT publish deployments.
+- **BC-023: Fail-Closed SQL Server Row-Level Security (RLS) Predicate (`[audit].[fn_AuditTenantSecurityPredicate]`)**
+  - **Component**: `001_initial_schema.sql` (`src/EricksonLopez.Auditing.SqlServer/Migrations/001_initial_schema.sql:155-162`)
+  - **Previous State**: `[audit].[fn_AuditTenantSecurityPredicate]` included `OR SESSION_CONTEXT(N'TenantId') IS NULL`, returning all tenants' rows on connections that had not set `SESSION_CONTEXT`.
+  - **Current State**: Removed the `IS NULL` fallback so the RLS filter strictly requires `@TenantId = CAST(SESSION_CONTEXT(N'TenantId') AS NVARCHAR(128))`.
+  - **Impact**: Direct SQL queries against `[audit].[records]` on SQL Server connections without `EXEC sp_set_session_context @key = N'TenantId', @value = ...` return zero rows instead of all tenants' rows.
+  - **Migration**: Query through `SqlServerAuditStore` or explicitly invoke `sp_set_session_context` before running ad-hoc SQL queries.
+    ```csharp
+    // Before: Raw SQL connection without SESSION_CONTEXT returned unfiltered rows
+    using EricksonLopez.Auditing;
 
----
+    // After: Query through SqlServerAuditStore (which sets SESSION_CONTEXT automatically)
+    using System.Threading;
+    using EricksonLopez.Auditing;
+    using EricksonLopez.Auditing.SqlServer;
+    AuditQueryResult result = await sqlServerAuditStore.QueryAsync(
+        new AuditQuery { TenantId = new TenantId("tenant-acme") },
+        CancellationToken.None);
+    ```
 
-### ✨ Added
-- **Roslyn Diagnostic Analyzers (`EricksonLopez.Auditing.Analyzers`)**:
-  - Code analysis rules and diagnostic analyzers targeting `netstandard2.0` enforcing audit immutability, required properties, and compliance standards at compile time.
-- **Enterprise Cloud KMS Key Provider (`EricksonLopez.Auditing.AzureKeyVault`)**:
-  - `AzureKeyVaultIntegrityProvider` — Azure Key Vault secret client implementation of `IAuditIntegrityProvider` and `IAuditCryptoKeyProvider` for HSM-backed audit key management and rotation.
-- **Transactional Outbox Persistence (`EricksonLopez.Auditing.Outbox`)**:
-  - `OutboxAuditStore` — transactional outbox storage decorator implementing `IAuditStore` for atomic business transaction staging and decoupled asynchronous dispatch.
-  - `IOutboxMessageService` — contract for outbox message persistence and queue delivery.
+- **BC-024: Mandatory Fail-Closed Persistence for Impersonation, `Bootstrap` Plane, and `BreakGlass`/`Genesis` Records**
+  - **Component**: `AuditConfiguration.FailClosedOnImpersonation`, `ResilientAuditStoreDecorator` (`src/EricksonLopez.Auditing/ResilientAuditStoreDecorator.cs:368-386`)
+  - **Previous State**: `ResilientAuditStoreDecorator` suppressed or deferred persistence failures whenever `DefaultFailureBehavior` was `FailOpen` or `Deferred` unless the action matched `CriticalActionCodes`.
+  - **Current State**: `AuditConfiguration.FailClosedOnImpersonation` defaults to `true`, and `ResilientAuditStoreDecorator` bypasses buffering and rethrows exceptions for any record with `Impersonation != null`, `ExecutionPlane == Bootstrap`, or `SecurityClassification` of `Genesis` or `BreakGlass`.
+  - **Impact**: Callers emitting impersonated or break-glass/bootstrap audit records under `FailOpen` or `Deferred` policies now observe thrown persistence exceptions on store failure.
+  - **Migration**: Handle persistence exceptions around privileged operations or explicitly set `cfg.FailClosedOnImpersonation = false` if non-blocking impersonation logging is intended.
+    ```csharp
+    // Before: Impersonated actions followed DefaultFailureBehavior (e.g., FailOpen) silently
+    using EricksonLopez.Auditing;
+    using Microsoft.Extensions.DependencyInjection;
+    services.AddAuditing(cfg => cfg.DefaultFailureBehavior = AuditFailureBehavior.FailOpen);
+
+    // After: FailClosedOnImpersonation defaults to true; override explicitly only if required
+    using EricksonLopez.Auditing;
+    using Microsoft.Extensions.DependencyInjection;
+    services.AddAuditing(cfg =>
+    {
+        cfg.DefaultFailureBehavior = AuditFailureBehavior.FailOpen;
+        cfg.FailClosedOnImpersonation = false;
+    });
+    ```
+
+- **BC-025: Automatic `AuditContext.Metadata` Sanitization and Header CRLF Stripping (`SanitizeContextMetadata = true`)**
+  - **Component**: `AuditConfiguration.SanitizeContextMetadata`, `AuditSensitivityPipeline` (`src/EricksonLopez.Auditing/AuditSensitivityPipeline.cs:76-91`)
+  - **Previous State**: `AuditSensitivityPipeline` only sanitized `AuditRecord.Changes` and did not strip `\r`/`\n` from context string fields or redact sensitive keys in `AuditContext.Metadata`.
+  - **Current State**: `AuditConfiguration.SanitizeContextMetadata` defaults to `true`; `SanitizeAsync` replaces sensitive `AuditContext.Metadata` values with `AuditSensitivityPipeline.RedactedLiteral` (`"[REDACTED]"`) and strips `\r`/`\n` from `UserAgent`, `CorrelationId`, `CausationId`, `RequestId`, `IpAddress`, `OrganizationId`, `ErrorCode`, and `DisplayName`.
+  - **Impact**: Context metadata keys matching the denylist or credential patterns (`Password`, `Secret`, `Token`, `ApiKey`, `Totp`, `BackupCode`, `RecoveryCode`, `PrivateKey`) are redacted to `"[REDACTED]"` before persistence.
+  - **Migration**: Store non-sensitive metadata under non-credential keys or configure `cfg.SanitizeContextMetadata = false` when custom metadata sanitization is applied upstream.
+    ```csharp
+    // Before: Context metadata keys containing "Token" were persisted verbatim
+    using EricksonLopez.Auditing;
+    var ctx = new AuditContext(new TenantId("t1"), "Api");
+
+    // After: SanitizeContextMetadata defaults to true; opt out explicitly if already pre-sanitized
+    using EricksonLopez.Auditing;
+    using Microsoft.Extensions.DependencyInjection;
+    services.AddAuditing(cfg => cfg.SanitizeContextMetadata = false);
+    ```
+
+### Added
+- **Extended Security Plane & Impersonation Forensics (`EricksonLopez.Auditing.Abstractions`)**:
+  - `AuditExecutionPlane` (`Control`, `Tenant`, `Service` [wire `"M2M"`], `Bootstrap`), `AuditSecurityClassification` (`Standard`, `SecuritySensitive`, `PrivilegedControl`, `BreakGlass`, `Genesis`), and `AuditImpersonation` value objects bound into HMAC canonical framing (`sec1#`) and persisted across relational/document adapters (`002_security_plane_and_impersonation.sql`).
+  - `AuditRecord.KeyId` + `IAuditIntegrityProvider.GetCurrentKeyId` / `GetKey(TenantId, string? keyId)` (`key1#` canonical framing) enabling historical HMAC key-version verification across key rotations.
+  - `ITransactionalAuditStore` and `ITransactionalAuditChainHeadProvider` forwarded through core and OpenTelemetry decorators for shared-transaction atomicity.
+  - `AuditCursorToken` `v2:{UtcTicks}:{Id:N}` sub-millisecond cursor format preserving 100ns ordering precision while remaining backward-compatible with `v1` tokens.
+  - `AuditKeyShreddedException` separating GDPR crypto-shredded keys from transient KMS outages.
+  - `AuditQuery.SortDirection` & `AuditQuery.IncludeTotalCount` — configurable sort direction and optional total count calculation (`AuditQueryResult.TotalCount`).
+  - `AuditMerkleTree` and `IEntityAuditStamper` / `EntityAuditStamper` (`IAuditableTarget`, `AuditStamp`) for Merkle batch proofs and automated entity audit stamping.
+- **Segregated Storage & Pipeline Contracts (`EricksonLopez.Auditing.Abstractions` & `EricksonLopez.Auditing`)**:
+  - `IAuditRecordWriter`, `IAuditRecordReader`, and `IAuditChainHeadProvider` — segregated interfaces composed by `IAuditStore` (`IAuditRecordWriter`, `IAuditRecordReader`).
+  - `IAuditFieldEncryptor` & `AesGcmAuditFieldEncryptor` — authenticated AES-256-GCM field-level encryption for sensitive audit delta values (`AuditConfiguration.EncryptedFields`).
+  - `SensitivityAuditStoreDecorator` — pre-HMAC sanitization and field encryption decorator, plus keyed pseudonymization (`AuditSensitivityPipeline.HashValueKeyed`).
+  - `IAuditEnricher` — extensible pipeline hook for enriching `AuditRecord` instances prior to persistence.
+  - `SecurityAlertAuditStoreDecorator` and `InMemoryAuditSecurityAlertSink` emitting post-persist security alerts for privileged, break-glass, bootstrap, and impersonation events.
+  - Opt-in AES-256-GCM Dead-Letter Queue (DLQ) batch encryption (`BufferedAuditStoreOptions.EncryptDeadLetterQueue`, `EncryptDeadLetterBatch`, `DecryptDeadLetterBatch`).
+- **High-Throughput PostgreSQL `UNNEST`, KMS Envelope Provider & Dapper Batch Persistence (`ADR-051`)**:
+  - Added `PostgreSqlAuditLogWriter` using typed PostgreSQL `UNNEST` array parameters (`::uuid[]`, `::jsonb[]`, base and extended security plane columns) to replace row-by-row N+1 loops in `PostgreSqlAuditStore.AppendBatchAsync` while maintaining transaction-scoped RLS (`set_config(..., true)`).
+  - Added `PostgreSqlKmsAuditKeyProvider` (`IKmsEnvelopeKeyProtector`, `LocalAesGcmEnvelopeKeyProtector`) for envelope-encrypted per-subject GDPR crypto-shredding keys.
+  - Eliminated row-by-row command execution in `DapperAuditStore.ExecuteBatchInsertAsync` using a single parameterized multi-row Dapper `ExecuteAsync` batch command across dialect-agnostic `IDbConnection` targets (`DapperSqlDialect`).
+- **New Ecosystem Packages (Initial NuGet Release in `3.0.0`)**:
+  - `EricksonLopez.Auditing.Analyzers` — Roslyn diagnostic analyzers `AUD001` (`AuditScopeUsageAnalyzer`) and `AUD004` (`SyncOverAsyncAnalyzer`) targeting `netstandard2.0`.
+  - `EricksonLopez.Auditing.AzureKeyVault` — Azure Key Vault KMS integrity and crypto-shredding providers (`AzureKeyVaultIntegrityProvider`, `AzureKeyVaultCryptoKeyProvider`) with TTL caching.
+  - `EricksonLopez.Auditing.Outbox` — `OutboxAuditStore`, `OutboxBackgroundProcessor`, `IOutboxMessageService`, and `IOutboxMessageStore` transactional outbox pipeline.
+  - `EricksonLopez.Auditing.Serilog` — `SensitiveDataDestructuringPolicy` redacting `[AuditSensitive]`, `[SensitiveData]`, `[NotLogged]`, `[Pii]`, collections, tuples, and denylist keys.
+- **Integrity Verifier Parity**:
+  - `DapperAuditIntegrityVerifier`, `EfCoreAuditIntegrityVerifier`, and `MongoAuditIntegrityVerifier` bringing `IAuditIntegrityVerifier` parity to all 8 persistence adapters.
+
+### Changed
+- Enforced RSA-2048 `<PublicKey>` (`PublicKeyToken=e883f1b2f994ca89`) in `Directory.Build.props` for consistent `InternalsVisibleTo` and strong-name signing compatibility across all 16 packages.
+- Preserved binary-compatible forwarding constructors on `AuditLogger<T>`, `AuditSensitivityPipeline`, `BufferedAuditStoreDecorator`, `IntegrityAuditStoreDecorator`, `PostgreSqlAuditStore`, `MongoAuditStore`, `OpenTelemetryAuditStoreDecorator`, and `OpenTelemetryAuditIntegrityVerifierDecorator`.
+- Standardized `<Copyright>Copyright © Erickson Lopez. MIT License.</Copyright>`, `<LangVersion>14.0</LangVersion>`, `<AnalysisLevel>10.0-recommended</AnalysisLevel>`, `global.json`, and `IDE1006` private constant naming across `src/`.
+
+## [2.0.0] - 2026-09-25
+
+### Breaking Changes
+
+- **BC-001: Strongly-Typed `TenantId` in `AuditContext` and `AuditQuery`**
+  - **Component**: `AuditContext`, `AuditQuery` (`src/EricksonLopez.Auditing.Abstractions/AuditContext.cs:23`, `AuditQuery.cs:10`)
+  - **Previous State**: `public sealed record AuditContext(string TenantId, string Source, ...)` and `public required string TenantId { get; init; }`.
+  - **Current State**: `public sealed record AuditContext(TenantId TenantId, string Source, ...)` and `public required TenantId TenantId { get; init; }`.
+  - **Impact**: Compilation error `CS1503` / `CS0029` on type assignments and positional deconstructions expecting `string`.
+  - **Migration**: Update calls to instantiate `new TenantId("id")` or leverage the implicit conversion operator from `string`.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    string tenant = context.TenantId;
+
+    // After
+    using EricksonLopez.Auditing;
+    TenantId tenant = context.TenantId; // or new TenantId("tenant-key")
+    ```
+
+- **BC-002: `AuditContext.SystemTenantId` Changed from `const string` to `static readonly TenantId`**
+  - **Component**: `AuditContext.SystemTenantId` (`src/EricksonLopez.Auditing.Abstractions/AuditContext.cs:121`)
+  - **Previous State**: `public const string SystemTenantId = "system";`.
+  - **Current State**: `public static readonly TenantId SystemTenantId = new TenantId("system");`.
+  - **Impact**: Runtime `MissingFieldException` for assemblies compiled against v1.0.0 and compilation error `CS0150` in `case AuditContext.SystemTenantId:` statements.
+  - **Migration**: Replace constant `case` statements with conditional guards `if (context.TenantId == AuditContext.SystemTenantId)` or pattern matching with `when`, or access `AuditContext.SystemTenantId.Value`.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    switch (context.TenantId) { case AuditContext.SystemTenantId: break; }
+
+    // After
+    using EricksonLopez.Auditing;
+    if (context.TenantId == AuditContext.SystemTenantId) { /* system event */ }
+    ```
+
+- **BC-003: Removal of `AuditQuery.AfterRecordId` in Favor of `ContinuationToken`**
+  - **Component**: `AuditQuery` (`src/EricksonLopez.Auditing.Abstractions/AuditQuery.cs:51`)
+  - **Previous State**: `public Guid? AfterRecordId { get; init; }`.
+  - **Current State**: Property removed and replaced by `public string? ContinuationToken { get; init; }`.
+  - **Impact**: Compilation error `CS0117: 'AuditQuery' does not contain a definition for 'AfterRecordId'`.
+  - **Migration**: Supply the opaque base64 cursor token received from `AuditQueryResult.NextPageToken` into `AuditQuery.ContinuationToken`.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    var nextQuery = new AuditQuery { TenantId = tenantId, AfterRecordId = lastId };
+
+    // After
+    using EricksonLopez.Auditing;
+    var nextQuery = new AuditQuery { TenantId = tenantId, ContinuationToken = result.NextPageToken };
+    ```
+
+- **BC-004: Removal of `AuditQueryResult.NextCursorId` in Favor of `NextPageToken`**
+  - **Component**: `AuditQueryResult` (`src/EricksonLopez.Auditing.Abstractions/AuditQueryResult.cs:14`)
+  - **Previous State**: `public sealed record AuditQueryResult(IReadOnlyList<AuditRecord> Records, Guid? NextCursorId, bool HasMore)`.
+  - **Current State**: Replaced `Guid? NextCursorId` with `string? NextPageToken`.
+  - **Impact**: Compilation error `CS1061: 'AuditQueryResult' does not contain a definition for 'NextCursorId'`.
+  - **Migration**: Access `result.NextPageToken` (`string?`) to retrieve the continuation token for the subsequent page.
+    ```csharp
+    // Before
+    using System;
+    Guid? cursor = result.NextCursorId;
+
+    // After
+    string? cursor = result.NextPageToken;
+    ```
+
+- **BC-005: Strongly-Typed `TenantId` Required on `AuditQuery.TenantId`**
+  - **Component**: `AuditQuery.TenantId` (`src/EricksonLopez.Auditing.Abstractions/AuditQuery.cs:10`)
+  - **Previous State**: `public required string TenantId { get; init; }`.
+  - **Current State**: `public required TenantId TenantId { get; init; }`.
+  - **Impact**: Type incompatibility in object initializers and reflection APIs expecting `string`.
+  - **Migration**: Initialize with `TenantId = new TenantId("tenant-key")` or directly assign an existing `TenantId` instance.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    string tenantFilter = query.TenantId;
+
+    // After
+    using EricksonLopez.Auditing;
+    var query = new AuditQuery { TenantId = new TenantId("tenant-key") };
+    TenantId tenantFilter = query.TenantId;
+    ```
+
+- **BC-006: `IAuditIntegrityProvider.GetCurrentKey` Parameter Changed from `string` to `TenantId`**
+  - **Component**: `IAuditIntegrityProvider` (`src/EricksonLopez.Auditing.Abstractions/IAuditIntegrityProvider.cs:12`)
+  - **Previous State**: `ReadOnlyMemory<byte> GetCurrentKey(string tenantId);`.
+  - **Current State**: `ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId);`.
+  - **Impact**: Compilation error `CS0535: does not implement interface member 'IAuditIntegrityProvider.GetCurrentKey(TenantId)'`.
+  - **Migration**: Update method signature in custom implementations to `public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId)`.
+    ```csharp
+    // Before
+    using System;
+    using EricksonLopez.Auditing;
+    public ReadOnlyMemory<byte> GetCurrentKey(string tenantId) => _key;
+
+    // After
+    using System;
+    using EricksonLopez.Auditing;
+    public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => _key;
+    ```
+
+- **BC-007: Removal of Synchronous `AuditSensitivityPipeline.Apply` Method**
+  - **Component**: `AuditSensitivityPipeline` (`src/EricksonLopez.Auditing/AuditSensitivityPipeline.cs:165`)
+  - **Previous State**: `public IReadOnlyList<AuditChange>? Apply(IReadOnlyList<AuditChange>? changes)`.
+  - **Current State**: Removed synchronous `Apply`; replaced by `ApplyAsync(IReadOnlyList<AuditChange>? changes, string tenantId, CancellationToken cancellationToken = default)` and `SanitizeAsync(AuditRecord record, CancellationToken cancellationToken = default)`.
+  - **Impact**: Compilation error `CS1061: 'AuditSensitivityPipeline' does not contain a definition for 'Apply'`.
+  - **Migration**: Replace invocations with `await pipeline.ApplyAsync(changes, tenantId)` or `await pipeline.SanitizeAsync(record)`.
+    ```csharp
+    // Before
+    var sanitized = pipeline.Apply(changes);
+
+    // After
+    using System.Threading;
+    var sanitized = await pipeline.ApplyAsync(changes, "tenant-key", CancellationToken.None);
+    ```
+
+- **BC-008: Cryptographic Restructuring of Canonical Hash in `HmacAuditIntegrityService`**
+  - **Component**: `HmacAuditIntegrityService` (`src/EricksonLopez.Auditing.Abstractions/HmacAuditIntegrityService.cs:183`)
+  - **Previous State**: Basic pipe-delimited hash over 9 header metadata fields excluding change deltas and extended context metadata.
+  - **Current State**: Length-prefixed binary format (`length~value|`) spanning 20+ fields including alphabetically sorted `Changes`, `Source`, `DisplayName`, `AggregateType`, `AggregateId`, `ErrorCode`, `CorrelationId`, `CausationId`, `RequestId`, `IpAddress`, `UserAgent`, and `IdempotencyKey`.
+  - **Impact**: Historical records generated in v1.0.0 will fail verification under the v2.0.0 canonical hash format (`IsValid = false`).
+  - **Migration**: Implement a dual-verification strategy validating against the canonical v1 format for records persisted prior to v2.0.0 migration.
+    ```csharp
+    // Before: v1.0.0 9-field pipe-delimited verification
+    using EricksonLopez.Auditing;
+    bool validV1 = legacyVerifier.Verify(v1Record);
+
+    // After: v2.0.0+ length-prefixed canonical verification (re-seal or verify legacy cutoff)
+    using EricksonLopez.Auditing;
+    bool validV2 = hmacAuditIntegrityService.Verify(record);
+    ```
+
+- **BC-009: Automatic Truncation of Oversized Text Values in `MaxStringLength`**
+  - **Component**: `AuditSensitivityPipeline`, `AuditConfiguration` (`src/EricksonLopez.Auditing/AuditSensitivityPipeline.cs:184`)
+  - **Previous State**: `OldValue` and `NewValue` strings were stored unconstrained regardless of payload size.
+  - **Current State**: Values exceeding `AuditConfiguration.MaxStringLength` (default: 4000 characters) are truncated to 4000 characters with suffix `"[TRUNCATED]"`.
+  - **Impact**: Trailing content in oversized change delta strings is truncated at `MaxStringLength`.
+  - **Migration**: Configure `AuditConfiguration.MaxStringLength` (up to 8192) in DI registration, or store large payloads externally auditing only their content hash or URI.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    var cfg = new AuditConfiguration(); // Unconstrained string length in v1.0.0
+
+    // After
+    using EricksonLopez.Auditing;
+    var cfg = new AuditConfiguration { MaxStringLength = 8192 };
+    ```
+
+- **BC-010: Strict Non-Whitespace Validation Invariants on Domain Models**
+  - **Component**: `AuditActor`, `AuditResource`, `AuditContext` (`src/EricksonLopez.Auditing.Abstractions/AuditActor.cs:20`)
+  - **Previous State**: No whitespace validation was performed on constructor parameters or init properties.
+  - **Current State**: `ArgumentException.ThrowIfNullOrWhiteSpace` enforced on `AuditActor.Id`, `AuditResource.Type`, `AuditResource.Id`, and `AuditContext.Source`.
+  - **Impact**: Passing null, empty, or whitespace strings throws `ArgumentException` at runtime.
+  - **Migration**: Ensure resource, actor, and source identifiers contain valid non-empty strings, or leverage `AuditActor.Anonymous`.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing;
+    var actor = new AuditActor(AuditActorType.User, "");
+
+    // After
+    using EricksonLopez.Auditing;
+    var actor = AuditActor.Anonymous;
+    ```
+
+- **BC-011: Required `idempotency_key` Column in SQL Persistence Adapters**
+  - **Component**: `PostgreSqlAuditStore`, `SqlServerAuditStore`, `MySqlAuditStore`, `OracleAuditStore`, `SqliteAuditStore`, `DapperAuditStore` (`src/EricksonLopez.Auditing.PostgreSql/PostgreSqlAuditStore.cs:472`)
+  - **Previous State**: Database schema did not include or query `idempotency_key`.
+  - **Current State**: All SQL `INSERT` and `SELECT` statements reference and populate `idempotency_key`.
+  - **Impact**: Immediate SQL error during `AppendAsync` and `QueryAsync` on unmigrated v1.0.0 databases (*column "idempotency_key" does not exist*).
+  - **Migration**: Execute schema migration DDL `ALTER TABLE audit_records ADD idempotency_key VARCHAR(128) NULL;` on existing databases prior to upgrading to v2.0.0.
+    ```sql
+    -- Before: v1.0.0 audit_records table lacked idempotency_key column
+    -- SELECT id, occurred_at, tenant_id FROM audit.records;
+
+    -- After: Add idempotency_key column to existing v1.0.0 tables
+    ALTER TABLE audit.records ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128) NULL;
+    ```
+
+- **BC-012: Unique Constraint on `(tenant_id, previous_hash)` for Forensic Hash Chain Fork Prevention**
+  - **Component**: Relational database migrations (`PostgreSql`, `SqlServer`, `MySql`, `Oracle`, `Sqlite`) (`src/EricksonLopez.Auditing.PostgreSql/Migrations/001_initial_schema.sql:136`)
+  - **Previous State**: No uniqueness constraint existed for `previous_hash` pointers.
+  - **Current State**: Migrations apply a filtered unique index on `(tenant_id, previous_hash) WHERE previous_hash IS NOT NULL`.
+  - **Impact**: Migration script failure if duplicate previous hashes exist; concurrent uncoordinated writers attempting to commit the same predecessor receive unique constraint violations.
+  - **Migration**: Deduplicate historical collisions before applying the unique index constraint and use `BufferedAuditStoreDecorator` or `OutboxAuditStore` for serialized chain appends.
+    ```sql
+    -- Before: Unindexed previous_hash allowed concurrent chain forks
+    -- CREATE INDEX idx_audit_prev_hash ON audit.records (tenant_id, previous_hash);
+
+    -- After: Filtered unique index prevents chain forks
+    CREATE UNIQUE INDEX IX_audit_records_chain ON audit.records (tenant_id, previous_hash) WHERE previous_hash IS NOT NULL;
+    ```
+
+- **BC-013: SQL Identifier Validation in Storage Provider Options**
+  - **Component**: `DapperAuditStoreOptions`, `PostgreSqlAuditStoreOptions`, `SqlServerAuditStoreOptions`, `MySqlAuditStoreOptions`, `OracleAuditStoreOptions`, `SqliteAuditStoreOptions` (`src/EricksonLopez.Auditing.Dapper/DapperAuditStoreOptions.cs:45`)
+  - **Previous State**: Any string was accepted for `Table` and `Schema` without validation.
+  - **Current State**: Validates `Table` and `Schema` against regex `^[a-zA-Z_][a-zA-Z0-9_]*$`, rejecting dots, brackets, spaces, or special characters with `ArgumentException`.
+  - **Impact**: Compound identifiers such as `options.Table = "custom.audit_records"` throw `ArgumentException` during options initialization.
+  - **Migration**: Specify schema in `options.Schema` and table name in `options.Table` independently.
+    ```csharp
+    // Before
+    using EricksonLopez.Auditing.PostgreSql;
+    var options = new PostgreSqlAuditStoreOptions { Table = "custom.audit_records" };
+
+    // After
+    using EricksonLopez.Auditing.PostgreSql;
+    var options = new PostgreSqlAuditStoreOptions { Schema = "custom", Table = "audit_records" };
+    ```
+
+- **BC-014: Major Dependency Upgrades for Infrastructure & Data Connectors**
+  - **Component**: `Directory.Packages.props` (`Directory.Packages.props:23-32`)
+  - **Previous State**: Compiled against .NET 8 / .NET 9 connector versions (`Microsoft.Data.SqlClient` 5.2.2, `Npgsql` 9.0.4).
+  - **Current State**: Upgraded to .NET 10 connector majors (`SqlClient` 7.x, `Npgsql` 10.x, `Sqlite` 10.x).
+  - **Impact**: Dependency resolution conflicts or stricter connection defaults (such as strict TLS encryption in `SqlClient` v7) in host applications.
+  - **Migration**: Upgrade host application package references and review connection strings against driver requirements.
+    ```xml
+    <!-- Before -->
+    <PackageVersion Include="Npgsql" Version="9.0.4" />
+
+    <!-- After -->
+    <PackageVersion Include="Npgsql" Version="10.0.3" />
+    ```
+
+- **BC-015: Scoped Native AOT and Trimming Compatibility Boundaries**
+  - **Component**: `Directory.Build.props`, `EricksonLopez.Auditing.EntityFrameworkCore`, `EricksonLopez.Auditing.MongoDb` (`Directory.Build.props:39-40`)
+  - **Previous State**: `<IsAotCompatible>` was enabled globally across all packages.
+  - **Current State**: Native AOT is certified for `Abstractions`, `Core`, `Sqlite`, and `PostgreSql` (core); `EntityFrameworkCore` and `MongoDb` are explicitly excluded due to upstream driver reflection constraints.
+  - **Impact**: Applications compiled with `PublishAot=true` cannot consume the `EntityFrameworkCore` or `MongoDb` audit adapters without trimmer warnings.
+  - **Migration**: Use AOT-certified storage adapters (`PostgreSql` or `Sqlite`) for Native AOT deployments.
+    ```csharp
+    // Before: EF Core adapter referenced in PublishAot=true host
+    using EricksonLopez.Auditing;
+    services.AddAuditing().UseEntityFrameworkCore<AppAuditDbContext>();
+
+    // After: Use AOT-compatible core abstractions or native drivers
+    using EricksonLopez.Auditing;
+    using EricksonLopez.Auditing.PostgreSql;
+    services.AddAuditing().UsePostgreSql(opts => opts.ConnectionFactory = factory);
+    ```
+
+### Added
 - **Core Pipeline Decorators & Buffers (`EricksonLopez.Auditing`)**:
   - `BufferedAuditStoreDecorator` — high-throughput channel-buffered store with `BufferedAuditStoreOptions` utilizing `System.Threading.Channels` for asynchronous batch draining without blocking request threads.
   - `ResilientAuditStoreDecorator` — resilience interceptor enforcing `AuditFailureBehavior` (`FailClosed`, `FailOpen`, `Deferred`) and rethrowing exceptions on `CriticalActionCodes`.
   - `IntegrityAuditStoreDecorator` — automated HMAC-SHA256 predecessor hash chaining decorator wrapping any `IAuditStore`.
   - `AuditLogger<T>` — generic application-level audit logging facade implementing `IAuditLogger<T>`.
-  - `AuditRecordBuilder` — fluent builder for fluent `AuditRecord` creation.
+  - `AuditRecordBuilder` — fluent builder for `AuditRecord` creation.
 - **Observability Decorators (`EricksonLopez.Auditing.OpenTelemetry`)**:
   - `OpenTelemetryAuditStoreDecorator` — transparent decorator capturing spans and telemetry metrics for all `IAuditStore` operations.
   - `OpenTelemetryAuditIntegrityVerifierDecorator` — decorator tracing cryptographic chain verification operations.
@@ -161,12 +487,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Showcase & Quality Enforcement**:
   - Interactive Showcase Level 11 (`Level11_ComprehensiveApiCoverage.cs`) for comprehensive 100% public API verification.
   - Benchmark Regression Gate workflow (`benchmark-regression-gate.yml`) with automated assertion script (`scripts/verify-benchmark-gate.ps1`) enforcing 0-byte allocations on hot paths and maximum 5% latency regression.
-  - Stryker mutation testing configurations for new packages: `stryker-analyzers-config.json`, `stryker-azurekeyvault-config.json`, and `stryker-outbox-config.json`.
   - Architecture Decision Records: [ADR-0011](docs/decisions/adr-0011-transactional-outbox-and-channel-buffering.md) and [ADR-0012](docs/decisions/adr-0012-cloud-kms-and-gdpr-crypto-shredding.md).
 
----
-
-## [1.0.0] — 2026-08-26
+## [1.0.0] - 2026-08-26
 
 ### Added
 - **Core Domain & Model Primitives (`EricksonLopez.Auditing.Abstractions`)**:
@@ -211,8 +534,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Multi-target framework compilation across `net8.0`, `net9.0`, and `net10.0` with full Native AOT and trim analyzers enabled.
   - Open-source community health standards: `LICENSE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `.github/CODEOWNERS`, issue templates, and PR templates.
 
----
-
-[Unreleased]: https://github.com/ericksonlopezf/dotnet-auditing/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/ericksonlopezf/dotnet-auditing/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/ericksonlopezf/dotnet-auditing/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/ericksonlopezf/dotnet-auditing/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/ericksonlopezf/dotnet-auditing/releases/tag/v1.0.0

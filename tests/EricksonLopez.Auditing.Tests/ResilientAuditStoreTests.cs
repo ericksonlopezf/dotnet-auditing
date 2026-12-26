@@ -151,7 +151,7 @@ public sealed class ResilientAuditStoreTests
     }
 
     [Fact]
-    public async Task AppendAsync_FailOpen_CancellationTokenCancelled_SuppressesException()
+    public async Task AppendAsync_FailOpen_CancellationTokenCancelled_PropagatesOperationCanceledException()
     {
         var mockStore = NSubstitute.Substitute.For<IAuditStore>();
 #pragma warning disable CA2012
@@ -174,7 +174,7 @@ public sealed class ResilientAuditStoreTests
         cts.Cancel();
 
         Func<Task> act = async () => await decorator.AppendAsync(record, cts.Token);
-        await act.Should().NotThrowAsync();
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Fact]

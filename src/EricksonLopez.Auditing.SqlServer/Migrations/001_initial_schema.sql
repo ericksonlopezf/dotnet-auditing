@@ -17,38 +17,51 @@ GO
 IF NOT EXISTS (SELECT * FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = N'audit' AND t.name = N'records')
 BEGIN
     CREATE TABLE [audit].[records] (
-        [id]              UNIQUEIDENTIFIER NOT NULL,
-        [occurred_at]     DATETIMEOFFSET   NOT NULL,
-        [tenant_id]       NVARCHAR(128)    NOT NULL,
-        [source]          NVARCHAR(128)    NOT NULL,
+        [id]                          UNIQUEIDENTIFIER NOT NULL,
+        [id_sort]                     AS CONVERT(CHAR(36), [id]) PERSISTED,
+        [occurred_at]                 DATETIMEOFFSET   NOT NULL,
+        [tenant_id]                   NVARCHAR(128)    NOT NULL,
+        [source]                      NVARCHAR(128)    NOT NULL,
 
-        [actor_type]      TINYINT          NOT NULL,
-        [actor_id]        NVARCHAR(128)    NOT NULL,
-        [actor_name]      NVARCHAR(256)    NULL,
+        [actor_type]                  TINYINT          NOT NULL,
+        [actor_id]                    NVARCHAR(128)    NOT NULL,
+        [actor_name]                  NVARCHAR(256)    NULL,
 
-        [action_code]     NVARCHAR(128)    NOT NULL,
+        [action_code]                 NVARCHAR(128)    NOT NULL,
 
-        [resource_type]   NVARCHAR(128)    NOT NULL,
-        [resource_id]     NVARCHAR(128)    NOT NULL,
-        [aggregate_type]  NVARCHAR(128)    NULL,
-        [aggregate_id]    NVARCHAR(128)    NULL,
+        [resource_type]               NVARCHAR(128)    NOT NULL,
+        [resource_id]                 NVARCHAR(128)    NOT NULL,
+        [aggregate_type]              NVARCHAR(128)    NULL,
+        [aggregate_id]                NVARCHAR(128)    NULL,
 
-        [outcome]         TINYINT          NOT NULL,
-        [error_code]      NVARCHAR(128)    NULL,
+        [outcome]                     TINYINT          NOT NULL,
+        [error_code]                  NVARCHAR(128)    NULL,
 
-        [correlation_id]  NVARCHAR(128)    NULL,
-        [causation_id]    NVARCHAR(128)    NULL,
-        [request_id]      NVARCHAR(128)    NULL,
-        [ip_address]      VARCHAR(45)      NULL,
-        [user_agent]      NVARCHAR(512)    NULL,
-        [idempotency_key] NVARCHAR(128)    NULL,
+        [correlation_id]              NVARCHAR(128)    NULL,
+        [causation_id]                NVARCHAR(128)    NULL,
+        [request_id]                  NVARCHAR(128)    NULL,
+        [ip_address]                  VARCHAR(45)      NULL,
+        [user_agent]                  NVARCHAR(512)    NULL,
+        [idempotency_key]             NVARCHAR(128)    NULL,
 
-        [changes]         NVARCHAR(MAX)    NULL,
+        [execution_plane]             TINYINT          NOT NULL DEFAULT 0,
+        [organization_id]             NVARCHAR(128)    NULL,
+        [security_classification]     TINYINT          NOT NULL DEFAULT 0,
+        [impersonator_type]           TINYINT          NULL,
+        [impersonator_id]             NVARCHAR(128)    NULL,
+        [impersonator_name]           NVARCHAR(256)    NULL,
+        [impersonation_justification] NVARCHAR(512)    NULL,
+        [impersonation_ticket]        NVARCHAR(128)    NULL,
+        [impersonation_session_id]    NVARCHAR(128)    NULL,
+        [metadata]                    NVARCHAR(MAX)    NULL,
 
-        [integrity_hash]  VARCHAR(128)     NULL,
-        [previous_hash]   VARCHAR(128)     NULL,
+        [changes]                     NVARCHAR(MAX)    NULL,
 
-        CONSTRAINT [PK_audit_records] PRIMARY KEY CLUSTERED ([occurred_at] ASC, [id] ASC)
+        [integrity_hash]              VARCHAR(128)     NULL,
+        [previous_hash]               VARCHAR(128)     NULL,
+        [key_id]                      NVARCHAR(128)    NULL,
+
+        CONSTRAINT [PK_audit_records] PRIMARY KEY CLUSTERED ([occurred_at] ASC, [id_sort] ASC, [id] ASC)
     );
 END
 GO
@@ -92,6 +105,45 @@ BEGIN
 END
 GO
 
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'IX_audit_records_genesis' AND object_id = OBJECT_ID(N'[audit].[records]'))
+BEGIN
+    CREATE UNIQUE NONCLUSTERED INDEX [IX_audit_records_genesis]
+        ON [audit].[records] ([tenant_id] ASC)
+        WHERE [previous_hash] IS NULL AND [integrity_hash] IS NOT NULL;
+END
+GO
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'IX_audit_records_plane' AND object_id = OBJECT_ID(N'[audit].[records]'))
+BEGIN
+    CREATE NONCLUSTERED INDEX [IX_audit_records_plane]
+        ON [audit].[records] ([tenant_id] ASC, [execution_plane] ASC, [occurred_at] DESC);
+END
+GO
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'IX_audit_records_organization' AND object_id = OBJECT_ID(N'[audit].[records]'))
+BEGIN
+    CREATE NONCLUSTERED INDEX [IX_audit_records_organization]
+        ON [audit].[records] ([tenant_id] ASC, [organization_id] ASC, [occurred_at] DESC)
+        WHERE [organization_id] IS NOT NULL;
+END
+GO
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'IX_audit_records_impersonator' AND object_id = OBJECT_ID(N'[audit].[records]'))
+BEGIN
+    CREATE NONCLUSTERED INDEX [IX_audit_records_impersonator]
+        ON [audit].[records] ([impersonator_id] ASC, [occurred_at] DESC)
+        WHERE [impersonator_id] IS NOT NULL;
+END
+GO
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = N'IX_audit_records_security_classification' AND object_id = OBJECT_ID(N'[audit].[records]'))
+BEGIN
+    CREATE NONCLUSTERED INDEX [IX_audit_records_security_classification]
+        ON [audit].[records] ([security_classification] ASC, [occurred_at] DESC)
+        WHERE [security_classification] > 0;
+END
+GO
+
 -- ── Row-Level Security (RLS) Predicate Function & Policy ─────────────────────
 
 IF EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID(N'[audit].[fn_AuditTenantSecurityPredicate]') AND type = N'IF')
@@ -107,7 +159,6 @@ AS
 RETURN (
     SELECT 1 AS [fn_securitypredicate_result]
     WHERE @TenantId = CAST(SESSION_CONTEXT(N'TenantId') AS NVARCHAR(128))
-       OR SESSION_CONTEXT(N'TenantId') IS NULL -- Allow administrative/unfiltered access if configured
 );
 GO
 
@@ -121,4 +172,23 @@ CREATE SECURITY POLICY [audit].[AuditTenantSecurityPolicy]
     ADD FILTER PREDICATE [audit].[fn_AuditTenantSecurityPredicate]([tenant_id]) ON [audit].[records],
     ADD BLOCK PREDICATE [audit].[fn_AuditTenantSecurityPredicate]([tenant_id]) ON [audit].[records] AFTER INSERT
     WITH (STATE = ON, SCHEMABINDING = ON);
+GO
+
+-- ── Append-Only Immutability Trigger ─────────────────────────────────────────
+
+IF OBJECT_ID(N'[audit].[TR_audit_records_append_only]', N'TR') IS NOT NULL
+BEGIN
+    DROP TRIGGER [audit].[TR_audit_records_append_only];
+END
+GO
+
+CREATE TRIGGER [audit].[TR_audit_records_append_only]
+ON [audit].[records]
+AFTER UPDATE, DELETE
+AS
+BEGIN
+    SET NOCOUNT ON;
+    RAISERROR(N'Audit records are immutable and append-only.', 16, 1);
+    ROLLBACK TRANSACTION;
+END
 GO

@@ -152,8 +152,8 @@ public sealed class HmacIntegrityTests
         };
         var hashWithPrev = svc.ComputeHash(record, "prev");
         var hashFirst = svc.ComputeHash(record, null);
-        hashWithPrev.Should().Be("e87239423cec7b4f671aeb1c745d587964b870416cb011b94bd18ab2e1ce3ac3");
-        hashFirst.Should().Be("859c76fc1ef56e9baafe9c3763fa6eddaee1d91e3a0e34e42c7aaa8dcd86fad7");
+        hashWithPrev.Should().Be("b4a74d004d555ad9e5998298269c5defff43c86ca40be83fb4a2177aab756206");
+        hashFirst.Should().Be("ef8cf926f20222610f66768cbc9e9315b08052e5845e0a219ac7b50e51772580");
     }
 
     [Property(MaxTest = 100)]

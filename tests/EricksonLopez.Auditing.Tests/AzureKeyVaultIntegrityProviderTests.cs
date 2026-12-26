@@ -1,10 +1,11 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using AwesomeAssertions;
 using Azure;
 using Azure.Security.KeyVault.Secrets;
-using AwesomeAssertions;
 using EricksonLopez.Auditing;
 using EricksonLopez.Auditing.AzureKeyVault;
 using NSubstitute;
@@ -52,11 +53,12 @@ public sealed class AzureKeyVaultIntegrityProviderTests
         var rawKey = Encoding.UTF8.GetBytes("super-secret-hmac-key-32bytes!!");
         var base64Key = Convert.ToBase64String(rawKey);
 
-        var secret = new KeyVaultSecret("audit-key-tenant-alpha", base64Key);
+        var secretName = "audit-key-" + ComputeSha256Hex("tenant-alpha");
+        var secret = new KeyVaultSecret(secretName, base64Key);
         var mockResponse = Substitute.For<Response>();
         var response = Response.FromValue(secret, mockResponse);
 
-        client.GetSecret("audit-key-tenant-alpha").Returns(response);
+        client.GetSecret(secretName).Returns(response);
 
         var provider = new AzureKeyVaultIntegrityProvider(client);
         var tenant = new TenantId("tenant-alpha");
@@ -72,7 +74,7 @@ public sealed class AzureKeyVaultIntegrityProviderTests
         key2.ToArray().Should().BeEquivalentTo(rawKey);
 
         // Verify SecretClient was called exactly once with the expected secret name
-        client.Received(1).GetSecret("audit-key-tenant-alpha");
+        client.Received(1).GetSecret(secretName);
     }
 
     [Fact]
@@ -83,12 +85,14 @@ public sealed class AzureKeyVaultIntegrityProviderTests
         var rawKey1 = Encoding.UTF8.GetBytes("key-tenant-1-must-be-32-bytes!");
         var rawKey2 = Encoding.UTF8.GetBytes("key-tenant-2-must-be-32-bytes!");
 
-        var secret1 = new KeyVaultSecret("audit-key-t1", Convert.ToBase64String(rawKey1));
-        var secret2 = new KeyVaultSecret("audit-key-t2", Convert.ToBase64String(rawKey2));
+        var secretName1 = "audit-key-" + ComputeSha256Hex("t1");
+        var secretName2 = "audit-key-" + ComputeSha256Hex("t2");
+        var secret1 = new KeyVaultSecret(secretName1, Convert.ToBase64String(rawKey1));
+        var secret2 = new KeyVaultSecret(secretName2, Convert.ToBase64String(rawKey2));
         var mockResponse = Substitute.For<Response>();
 
-        client.GetSecret("audit-key-t1").Returns(Response.FromValue(secret1, mockResponse));
-        client.GetSecret("audit-key-t2").Returns(Response.FromValue(secret2, mockResponse));
+        client.GetSecret(secretName1).Returns(Response.FromValue(secret1, mockResponse));
+        client.GetSecret(secretName2).Returns(Response.FromValue(secret2, mockResponse));
 
         var provider = new AzureKeyVaultIntegrityProvider(client);
 
@@ -99,7 +103,13 @@ public sealed class AzureKeyVaultIntegrityProviderTests
         // Assert
         result1.ToArray().Should().BeEquivalentTo(rawKey1);
         result2.ToArray().Should().BeEquivalentTo(rawKey2);
-        client.Received(1).GetSecret("audit-key-t1");
-        client.Received(1).GetSecret("audit-key-t2");
+        client.Received(1).GetSecret(secretName1);
+        client.Received(1).GetSecret(secretName2);
+    }
+
+    private static string ComputeSha256Hex(string input)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 }

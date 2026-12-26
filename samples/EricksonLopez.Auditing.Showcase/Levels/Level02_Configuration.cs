@@ -1,16 +1,20 @@
 // Copyright © Erickson Lopez. MIT License.
 using System;
+using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
+using EricksonLopez.Auditing.Showcase.Support;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 2 — Full Configuration: Runtime Options, Security Policies, Batching & AuditFieldSensitivity
-/// </summary>
-public static class Level02_Configuration
+public sealed class Level02_Configuration : ILevel
 {
+    public int LevelNumber => 2;
+    public string Title => "Full Configuration, Policies & Native AOT JsonSerializerContext";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -40,7 +44,15 @@ public static class Level02_Configuration
             cfg.BatchSize = 250;
             cfg.BatchFlushInterval = TimeSpan.FromSeconds(3);
 
-            // 5. HMAC integrity chain — requires registered IAuditIntegrityProvider
+            // 5. Security, Impersonation & Context Sanitation Invariants
+            cfg.SanitizeContextMetadata = true;
+            cfg.FailClosedOnImpersonation = true;
+            cfg.EnableSecurityAlerts = true;
+            cfg.EntityActorResolution = EntityAuditActorResolution.EffectiveOperator;
+            cfg.EncryptedFields.Add("NationalId");
+            cfg.MaxStringLength = 4000;
+
+            // 6. HMAC integrity chain — requires registered IAuditIntegrityProvider
             // cfg.EnableIntegrityChain = true; // (enabled in Level10)
         })
         .UseStore<InMemoryAuditStore>();
@@ -68,7 +80,7 @@ public static class Level02_Configuration
         }
         if (count % 3 != 0) Console.WriteLine();
 
-        // ── AuditFieldSensitivity — individual field policy ─────────────────────
+        // AuditFieldSensitivity — individual field policy
         Console.WriteLine("\n── AuditFieldSensitivity — Field Treatment Policies ──");
         Console.WriteLine("   Defines how sensitive field values are treated in AuditChange:");
         Console.WriteLine();
@@ -76,12 +88,13 @@ public static class Level02_Configuration
         Console.WriteLine($"   AuditFieldSensitivity.Exclude  ({(int)AuditFieldSensitivity.Exclude})  — Field is COMPLETELY excluded from audit changes.");
         Console.WriteLine($"   AuditFieldSensitivity.Redact   ({(int)AuditFieldSensitivity.Redact})  — Field name preserved, value replaced with marker.");
         Console.WriteLine($"   AuditFieldSensitivity.Hash     ({(int)AuditFieldSensitivity.Hash})  — Value replaced with SHA-256 digest (enables equality check).");
+        Console.WriteLine($"   AuditFieldSensitivity.Encrypt  ({(int)AuditFieldSensitivity.Encrypt})  — Field value encrypted with AES-256-GCM for GDPR crypto-shredding.");
         Console.WriteLine();
         Console.WriteLine("   Note: AuditFieldSensitivity defines the POLICY. Its execution occurs");
         Console.WriteLine("   via AuditSensitivityPipeline (see Level10) or explicit changes constructed");
         Console.WriteLine("   via AuditChange.Redacted() or AuditSensitivityPipeline.HashValue().\n");
 
-        // ── Practical Demonstration of Apply / HashValue ────────────────────────
+        // Practical Demonstration of Apply / HashValue
         Console.WriteLine("── Demonstration of AuditSensitivityPipeline with the configuration above ──");
         var sensitivityPipeline = serviceProvider.GetRequiredService<AuditSensitivityPipeline>();
 
@@ -104,6 +117,16 @@ public static class Level02_Configuration
                 Console.WriteLine($"    Field: {ch.Field,-20} | Redacted: {ch.IsRedacted} | New: {(ch.NewValue?.Length > 20 ? ch.NewValue[..20] + "..." : ch.NewValue) ?? "null"}");
             }
         }
-        Console.WriteLine();
+
+        // Native AOT Source-Generated JSON Serialization (ShowcaseJsonContext)
+        Console.WriteLine("\n── Native AOT Source-Generated Serialization (JsonSerializerContext) ──");
+        var sampleRecord = AuditRecordBuilder.BuildDefault(
+            tenantId: "tenant-aot-cfg",
+            actorId: "usr-aot-01",
+            resourceType: "ConfigurationProfile",
+            resourceId: "cfg-aot-1");
+        string aotJson = JsonSerializer.Serialize(sampleRecord, ShowcaseJsonContext.Default.AuditRecord);
+        AuditRecord? roundTripped = JsonSerializer.Deserialize(aotJson, ShowcaseJsonContext.Default.AuditRecord);
+        Console.WriteLine($"✓ Serialized AuditRecord without reflection ({aotJson.Length} chars), round-trip ID={roundTripped?.Id}.\n");
     }
 }

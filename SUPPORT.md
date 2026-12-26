@@ -1,7 +1,6 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Support Channels
 
-Welcome to the **EricksonLopez.Auditing** support guide. If you need help with installation, architecture design, database adapter configuration, or troubleshooting, please review the resources below.
+Support channels and reference resources for **EricksonLopez.Auditing** covering installation, architecture design, database adapter configuration, and troubleshooting.
 
 ---
 
@@ -12,7 +11,7 @@ Before opening an issue, please check the official documentation:
 * 🚀 [**Quick Start Guide**](docs/quickstart.md) — 5-minute setup for all supported database providers.
 * 📖 [**Getting Started Guide**](docs/getting-started.md) — Comprehensive guide from zero to production.
 * 🍳 [**Cookbook & Recipes**](docs/cookbook.md) — Complete copy-paste solutions for common integration patterns.
-* 📚 [**Public API Reference**](docs/api-reference.md) — Full API specification for all 15 ecosystem packages.
+* 📚 [**Public API Reference**](docs/api-reference.md) — Full API specification for all 16 ecosystem packages.
 * 🛠️ [**Troubleshooting Guide**](docs/troubleshooting.md) — Common error messages and their resolutions.
 * ❓ [**Frequently Asked Questions (FAQ)**](docs/faq.md) — Answers to conceptual, architectural, and performance questions.
 * 🎮 [**Executable Showcase**](samples/EricksonLopez.Auditing.Showcase/README.md) — 12-level runnable reference implementation.

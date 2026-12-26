@@ -31,12 +31,20 @@ public class HmacIntegrityBenchmarks
         };
     }
 
+    /// <summary>
+    /// Executes cryptographic HMAC-SHA256 signature calculation over the audit record and previous hash.
+    /// </summary>
+    /// <returns>A hex-encoded string containing the computed cryptographic integrity hash.</returns>
     [Benchmark]
     public string ComputeHash()
     {
         return _hmac.ComputeHash(_record, _record.PreviousHash);
     }
 
+    /// <summary>
+    /// Validates the cryptographic integrity of the audit record against its embedded hash.
+    /// </summary>
+    /// <returns><see langword="true"/> if the record passes cryptographic verification; otherwise, <see langword="false"/>.</returns>
     [Benchmark]
     public bool VerifyHash()
     {

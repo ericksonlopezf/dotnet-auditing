@@ -9,12 +9,12 @@ High-performance, Native AOT-ready, cryptographically verifiable, multi-tenant f
 [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing?style=for-the-badge&logo=nuget&logoColor=white&color=512BD4)](https://www.nuget.org/packages/EricksonLopez.Auditing)
 [![NuGet Downloads](https://img.shields.io/nuget/dt/EricksonLopez.Auditing?style=for-the-badge&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/EricksonLopez.Auditing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/LICENSE)
-[![.NET](https://img.shields.io/badge/.NET_8_%7C_9_%7C_10-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com)
+[![.NET](https://img.shields.io/badge/.NET_10_LTS-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com)
 [![NativeAOT](https://img.shields.io/badge/NativeAOT-Compatible-brightgreen?style=for-the-badge)](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot)
 
 ---
 
-`EricksonLopez.Auditing` is a specialized, enterprise-grade forensic audit trail framework designed for `.NET 8`, `.NET 9`, and `.NET 10`. It provides a canonical **Actor / Action / Resource / Outcome / Context** domain model, configurable **HMAC-SHA256 cryptographic tamper-evidence**, **database-level multi-tenant isolation** (PostgreSQL RLS, SQL Server `SESSION_CONTEXT`, Oracle VPD, MySQL session variables), and **zero-leakage sensitive data protection** by default. Built for zero reflection, it achieves compile-time source generation and full **Native AOT** and trimming compatibility.
+`EricksonLopez.Auditing` is a forensic audit trail library designed for `.NET 10 LTS` (`net10.0`), with Roslyn compile-time analyzers targeting `.NET Standard 2.0` (`netstandard2.0`). It provides a canonical **Actor / Action / Resource / Outcome / Context** domain model, configurable **HMAC-SHA256 cryptographic tamper-evidence**, **database-level multi-tenant isolation** (PostgreSQL RLS, SQL Server `SESSION_CONTEXT`, Oracle VPD), and **zero-leakage sensitive data protection** by default. Core abstractions and pipeline packages (`Abstractions`, `Core`, `Outbox`, `OpenTelemetry`, `Testing`) achieve compile-time source generation and **Native AOT** / trimming compatibility.
 
 ---
 
@@ -24,9 +24,12 @@ High-performance, Native AOT-ready, cryptographically verifiable, multi-tenant f
 - [Key Features](#-key-features)
 - [Ecosystem](#-ecosystem)
 - [Documentation](#-documentation)
-  - [Step-by-Step Interactive Showcase (Levels 00 to 11)](#-step-by-step-interactive-showcase-levels-00-to-11)
+  - [Executable C# Showcase (Samples: Levels 00 to 11)](#-executable-c-showcase-samples-levels-00-to-11)
   - [Technical Reference & Architecture Guides](#-technical-reference--architecture-guides)
 - [Installation](#-installation)
+  - [1. Core Package (Required)](#1-core-package-required)
+  - [2. Database Storage Adapters (Choose target database)](#2-database-storage-adapters-choose-target-database)
+  - [3. Resilience, Security & Observability Extensions](#3-resilience-security--observability-extensions)
 - [Quick Start](#-quick-start)
 - [Core Use Cases](#-core-use-cases)
 - [Configuration & Integrations](#-configuration--integrations)
@@ -62,9 +65,19 @@ Enterprise applications subject to regulatory compliance mandates (**SOC2**, **P
 * **Cryptographic HMAC-SHA256 Hash Chaining**: Computes a deterministic cryptographic digest linking each record to its predecessor, guaranteeing instant mathematical detection of altered, inserted, or deleted rows.
 * **Monotonic RFC 9562 UUIDv7 Identifiers**: Generates sequentially ordered `AuditId.NewId()` values with embedded Unix millisecond timestamps, eliminating B-Tree fragmentation and ensuring sequential disk writes.
 * **Zero-Leakage Sensitive Data Pipeline**: Intercepts property changes through `AuditSensitivityPipeline`, enforcing global field denylists, explicit redaction (`AuditChange.Redacted()`), and one-way SHA-256 hashing.
-* **Database-Level Multi-Tenant Security**: Enforces isolation prior to query execution using PostgreSQL `FORCE ROW LEVEL SECURITY`, SQL Server `SESSION_CONTEXT`, Oracle `DBMS_SESSION` VPD, and MySQL session variables.
+* **Database-Level Multi-Tenant Security**: Enforces isolation prior to query execution using PostgreSQL `FORCE ROW LEVEL SECURITY`, SQL Server `SESSION_CONTEXT` security policies, and Oracle `DBMS_SESSION` VPD (plus binary-collated `utf8mb4_bin` tenant keys on MySQL).
 
-```md
+### When to Use vs. When NOT to Use
+* **When to Use:** Use `EricksonLopez.Auditing` for compliance-mandated, immutable audit trails (SOC2, PCI-DSS, GDPR, HIPAA) requiring `AuditRecord` structured evidence, HMAC-SHA256 predecessor chaining, GDPR crypto-shredding, and database-level tenant isolation.
+* **When NOT to Use:** Do not use it for ephemeral diagnostic logging or distributed HTTP/RPC tracing spans (use `ILogger` or `OpenTelemetry` instead).
+
+### Cryptographic Integrity & Storage Isolation Boundaries
+* **(a) Preconditions:** Every `AuditRecord` requires a non-empty `TenantId` (or `AuditContext.SystemTenantId` for platform-level events); relational `AppendBatchAsync` requires single-tenant homogeneity per batch; HMAC verification requires a tenant-scoped key from `IAuditIntegrityProvider` / Azure Key Vault.
+* **(b) Consistency Boundary:** Direct synchronous `IAuditStore.AppendAsync` commits immediately in the caller's path; `OutboxAuditStore` guarantees atomic commit with the local business transaction (with asynchronous background dispatch); `BufferedAuditStoreDecorator` trades immediate persistence for bounded channel batching (`BatchChannelCapacity`).
+* **(c) Failure Model:** `AuditFailureBehavior.FailClosed` (and `CriticalActionCodes`) aborts the operation when audit persistence fails; `FailOpen` logs and allows non-critical operations to continue; `Deferred` enqueues for retry.
+* **(d) Temporal, Key-Rotation & Retention Semantics:** `AuditId.NewId()` embeds monotonic RFC 9562 UUIDv7 millisecond timestamps; HMAC framing binds optional `key1#` (`KeyId`) for zero-downtime key rotation and `sec1#` security-plane metadata; GDPR Art. 17 crypto-shredding (`ShredKeyAsync`) renders encrypted PII unrecoverable without breaking the historical hash chain.
+* **(e) Safety & Liveness Guarantees:** **Safety** — append-only SPI (no update/delete APIs), constant-time `CryptographicOperations.FixedTimeEquals` digest comparison, and length-prefixed canonical framing preventing delimiter-collision tampering. **Liveness** — bounded `BatchChannelCapacity` prevents unbounded memory growth under store backpressure.
+
 | ❌ Traditional Logging / DIY Auditing | ✅ EricksonLopez.Auditing |
 |---|---|
 | Unstructured text strings via `ILogger` | Canonical domain record (`AuditRecord`) |
@@ -74,7 +87,6 @@ Enterprise applications subject to regulatory compliance mandates (**SOC2**, **P
 | Slow $O(N)$ `OFFSET 50000` table scan pagination | Fast $O(1)$ Keyset Cursor Pagination (`AuditQuery.ContinuationToken`) |
 | Application-level filtering prone to tenant leakage | Database engine-level isolation (RLS / Session Context / VPD) |
 | Runtime reflection overhead | Zero reflection, compile-time source-generated JSON |
-```
 
 ---
 
@@ -83,18 +95,18 @@ Enterprise applications subject to regulatory compliance mandates (**SOC2**, **P
 * 🛡️ **Canonical Forensic Evidence Model**: Strongly-typed domain primitives capturing `AuditActor`, `AuditAction`, `AuditResource`, `AuditOutcome`, `AuditContext`, and `AuditChange`.
 * 🔒 **Cryptographic HMAC-SHA256 Integrity Chain**: Verifiable predecessor hash chaining via `HmacAuditIntegrityService` and `IAuditIntegrityVerifier`.
 * ⏱️ **Monotonic RFC 9562 UUIDv7 Identifiers**: Built-in `AuditId.NewId()` ensures sequential index insertion and zero B-Tree page splits.
-* 🏢 **Native Database-Level Multi-Tenancy**: Deep platform integrations for PostgreSQL (Row-Level Security), SQL Server (`SESSION_CONTEXT`), Oracle (VPD), MySQL (session variables), and MongoDB (BSON partitioning).
-* ⚡ **Native AOT & Trimming-Ready**: Reflection-free core engine powered by C# `System.Text.Json` source generator (`AuditJsonContext`). Core and Abstractions packages are fully AOT-compatible; database adapter packages are limited by Dapper's use of `Reflection.Emit` (tracked: issue #AOT).
+* 🏢 **Native Database-Level Multi-Tenancy**: Deep platform integrations for PostgreSQL (Row-Level Security), SQL Server (`SESSION_CONTEXT`), Oracle (VPD), MySQL (binary collation & session variables), and MongoDB (BSON partitioning).
+* ⚡ **Native AOT & Trimming-Ready Core**: Reflection-free core engine powered by C# `System.Text.Json` source generators (`AuditJsonContext`, `OutboxJsonContext`). Group A packages (`Abstractions`, `Core`, `Outbox`, `OpenTelemetry`, `Testing`) are fully Native AOT-compatible (`IsAotCompatible=true`); Group B storage adapters rely on Dapper (`Reflection.Emit`), EF Core, MongoDB, Azure SDK, or Serilog.
 * 🔍 **Keyset Cursor Pagination ($O(1)$)**: Zero table-scan pagination via `AuditQuery.ContinuationToken` for enterprise audit logs of arbitrary depth.
-* 🧹 **Automated Sensitive Data Protection**: Built-in `AuditSensitivityPipeline` with global denylists, explicit redaction markers, and one-way SHA-256 cryptographic hashing.
-* 📊 **OpenTelemetry Distributed Tracing & Metrics**: W3C TraceContext enrichment, semantic activities (`audit.actor.id`, `audit.action.code`), and BCL meter counters.
+* 🧹 **Automated Sensitive Data Protection**: Built-in `AuditSensitivityPipeline` with global denylists, explicit redaction markers, AES-256-GCM field encryption, and SHA-256 / keyed HMAC-SHA256 hashing.
+* 📊 **OpenTelemetry Distributed Tracing & Metrics**: W3C TraceContext enrichment, semantic activities (`audit.actor_id`, `audit.action_code`), and BCL meter counters.
 * 🧪 **Comprehensive Testing Infrastructure**: Dedicated `EricksonLopez.Auditing.Testing` package featuring `InMemoryAuditStore`, fluent `AuditRecordBuilder`, and mock cryptographic key providers.
 
 ---
 
 ## 📦 Ecosystem
 
-The framework is organized into 15 decoupled, modular NuGet packages adhering to strict single-responsibility principles:
+The framework is organized into 16 decoupled, modular NuGet packages adhering to strict single-responsibility principles:
 
 | Package | Version | Description |
 |---|---|---|
@@ -103,14 +115,15 @@ The framework is organized into 15 decoupled, modular NuGet packages adhering to
 | [`EricksonLopez.Auditing.PostgreSql`](https://www.nuget.org/packages/EricksonLopez.Auditing.PostgreSql) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.PostgreSql?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.PostgreSql) | PostgreSQL storage adapter using Npgsql + Dapper with `FORCE ROW LEVEL SECURITY` |
 | [`EricksonLopez.Auditing.SqlServer`](https://www.nuget.org/packages/EricksonLopez.Auditing.SqlServer) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.SqlServer?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.SqlServer) | SQL Server / Azure SQL storage adapter with `SESSION_CONTEXT` and security policies |
 | [`EricksonLopez.Auditing.Sqlite`](https://www.nuget.org/packages/EricksonLopez.Auditing.Sqlite) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Sqlite?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Sqlite) | SQLite storage adapter for local, desktop, testing, and edge computing environments |
-| [`EricksonLopez.Auditing.MySql`](https://www.nuget.org/packages/EricksonLopez.Auditing.MySql) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.MySql?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.MySql) | MySQL 8.0+ / MariaDB storage adapter with session variables and composite InnoDB indexes |
+| [`EricksonLopez.Auditing.MySql`](https://www.nuget.org/packages/EricksonLopez.Auditing.MySql) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.MySql?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.MySql) | MySQL 8.0+ / MariaDB storage adapter with binary collation (`utf8mb4_bin`) and composite InnoDB indexes |
 | [`EricksonLopez.Auditing.Oracle`](https://www.nuget.org/packages/EricksonLopez.Auditing.Oracle) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Oracle?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Oracle) | Oracle Database 19c/21c/23ai storage adapter with `DBMS_SESSION` Virtual Private Database |
 | [`EricksonLopez.Auditing.MongoDb`](https://www.nuget.org/packages/EricksonLopez.Auditing.MongoDb) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.MongoDb?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.MongoDb) | MongoDB document storage adapter with multi-tenant BSON partitioning and indexes |
 | [`EricksonLopez.Auditing.Dapper`](https://www.nuget.org/packages/EricksonLopez.Auditing.Dapper) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Dapper?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Dapper) | Generic ANSI SQL Dapper storage adapter for custom database connection factories |
 | [`EricksonLopez.Auditing.EntityFrameworkCore`](https://www.nuget.org/packages/EricksonLopez.Auditing.EntityFrameworkCore) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.EntityFrameworkCore?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.EntityFrameworkCore) | Entity Framework Core integration featuring `AuditDbContext` and entity mappings |
 | [`EricksonLopez.Auditing.OpenTelemetry`](https://www.nuget.org/packages/EricksonLopez.Auditing.OpenTelemetry) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.OpenTelemetry?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.OpenTelemetry) | OpenTelemetry semantic activities, W3C TraceContext enrichment, and BCL meter metrics |
+| [`EricksonLopez.Auditing.Serilog`](https://www.nuget.org/packages/EricksonLopez.Auditing.Serilog) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Serilog?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Serilog) | Serilog `IDestructuringPolicy` adapter for automatic `[AuditSensitive]` / `[SensitiveData]` / denylist redaction |
 | [`EricksonLopez.Auditing.Testing`](https://www.nuget.org/packages/EricksonLopez.Auditing.Testing) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Testing?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Testing) | Test doubles: thread-safe `InMemoryAuditStore`, fluent `AuditRecordBuilder`, and mock providers |
-| [`EricksonLopez.Auditing.Analyzers`](https://www.nuget.org/packages/EricksonLopez.Auditing.Analyzers) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Analyzers?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Analyzers) | Roslyn diagnostic analyzers and code fixes for audit integrity, immutability, and compliance |
+| [`EricksonLopez.Auditing.Analyzers`](https://www.nuget.org/packages/EricksonLopez.Auditing.Analyzers) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Analyzers?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Analyzers) | Roslyn diagnostic analyzers (`AUD001`, `AUD004`) for audit scope disposal and async safety |
 | [`EricksonLopez.Auditing.AzureKeyVault`](https://www.nuget.org/packages/EricksonLopez.Auditing.AzureKeyVault) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.AzureKeyVault?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.AzureKeyVault) | Azure Key Vault cryptographic integrity provider for HMAC audit key rotation |
 | [`EricksonLopez.Auditing.Outbox`](https://www.nuget.org/packages/EricksonLopez.Auditing.Outbox) | [![NuGet](https://img.shields.io/nuget/v/EricksonLopez.Auditing.Outbox?style=flat-square)](https://www.nuget.org/packages/EricksonLopez.Auditing.Outbox) | Transactional outbox decorator for asynchronous audit record persistence and high throughput |
 
@@ -118,44 +131,47 @@ The framework is organized into 15 decoupled, modular NuGet packages adhering to
 
 ## 📚 Documentation
 
-> 🌐 **Official Documentation Hub:** [https://github.com/ericksonlopezf/dotnet-auditing/tree/main/docs](https://github.com/ericksonlopezf/dotnet-auditing/tree/main/docs)
+> 🌐 **Official Documentation Hub:** [https://github.com/ericksonlopezf/dotnet-auditing/tree/main/docs](https://github.com/ericksonlopezf/dotnet-auditing/tree/main/docs) | **Portal:** [Library Landing](https://ericksonlopez.dev/libraries/auditing/) · [Conceptual Docs](https://ericksonlopez.dev/docs/auditing/) · [API Reference](https://ericksonlopez.dev/api-reference/auditing/)
 
-### 🎓 Step-by-Step Interactive Showcase (Levels 00 to 11)
+### 🎓 Executable C# Showcase (Samples: Levels 00 to 11)
 
 The repository includes a complete, executable demonstration suite located in [`samples/EricksonLopez.Auditing.Showcase`](https://github.com/ericksonlopezf/dotnet-auditing/tree/main/samples/EricksonLopez.Auditing.Showcase):
 
 | Level | Topic | Description & Demonstrated APIs |
 |---|---|---|
-| [**Level 00**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level00_Conceptual.cs) | **Architecture & Philosophy** | Core architectural foundations, auditing vs logging/tracing, append-only invariants |
+| [**Level 00**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level00_Conceptual.cs) | **Architecture & Philosophy** | Core architectural foundations, `.NET 10 LTS` (`net10.0`), auditing vs logging/tracing, append-only invariants |
 | [**Level 01**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level01_QuickStart.cs) | **Getting Started & Primitives** | `AuditRecord`, `AuditId.NewId()`, `AuditActor`, `AuditAction`, `AuditResource`, `AuditContext`, `IAuditStore` |
-| [**Level 02**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level02_Configuration.cs) | **Full Configuration** | `AuditConfiguration`, `AuditFailureBehavior`, `AuditSensitivityPipeline`, `GlobalFieldDenylist` |
+| [**Level 02**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level02_Configuration.cs) | **Full Configuration & AOT** | `AuditConfiguration`, `AuditFailureBehavior`, `AuditSensitivityPipeline`, `EncryptedFields`, Native AOT `ShowcaseJsonContext` |
 | [**Level 03**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level03_RealWorldUseCases.cs) | **Real-World Use Cases** | Login, permissions, updates, downloads, cancellations, restorations, and custom actions |
-| [**Level 04**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level04_AdvancedIntegration.cs) | **Ambient Context & Scopes** | `AuditScope.Begin()`, `AuditScope.Current`, `WithMetadata()`, nested ambient scope restoration |
+| [**Level 04**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level04_AdvancedIntegration.cs) | **Ambient Scopes, Planes & Analyzers** | `AuditScope.Begin()`, `AuditExecutionPlane`, `AuditImpersonation`, nested scope restoration, Roslyn `AUD001`/`AUD004` |
 | [**Level 05**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level05_BatchProcessing.cs) | **Batch Processing & Outbox** | `IAuditStore.AppendBatchAsync()`, `BufferedAuditStoreDecorator`, `OutboxAuditStore` transactional outbox |
 | [**Level 06**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level06_ErrorHandling.cs) | **Error Handling & Resilience** | `AuditFailureBehavior`, `ResilientAuditStoreDecorator`, `CriticalActionCodes` exception propagation |
 | [**Level 07**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level07_Scalability.cs) | **Scalability & Keyset Pagination** | Direct $O(1)$ cursor pagination with `AuditCursorToken` and `AuditQuery` across large volumes |
 | [**Level 08**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level08_Customization.cs) | **Custom Providers & Cryptography** | `IAuditActorProvider`, `IAuditContextProvider`, `IAuditIntegrityProvider`, `HmacAuditIntegrityService` |
-| [**Level 09**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level09_Providers.cs) | **Storage Providers & Observability** | PostgreSQL, SQL Server, SQLite, MySQL, Oracle, MongoDB, EF Core, Dapper, and OpenTelemetry |
+| [**Level 09**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level09_Providers.cs) | **Storage, OTel, Serilog & KMS** | SQLite, EF Core, Dapper, OpenTelemetry, `SensitiveDataDestructuringPolicy`, `PostgreSqlKmsAuditKeyProvider`, `PostgreSqlAuditLogWriter` |
 | [**Level 10**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level10_EnterpriseArchitecture.cs) | **Enterprise Architecture & KMS** | End-to-end tampering detection, Azure Key Vault, GDPR Crypto-Shredding (`IAuditCryptoKeyProvider`) |
-| [**Level 11**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level11_ComprehensiveApiCoverage.cs) | **Comprehensive Public API Coverage** | Exhaustive verification of `TenantId`, `AuditFieldSensitivity`, `AuditId`, Outbox batch, and OTel decorators |
+| [**Level 11**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/samples/EricksonLopez.Auditing.Showcase/Levels/Level11_ComprehensiveApiCoverage.cs) | **Comprehensive Public API Coverage** | Exhaustive 100% AST & semantic gate covering `EntityAuditStamper`, `AuditMerkleTree`, `SecurityAlertAuditStoreDecorator`, and all 16 packages |
 
 ### 📖 Technical Reference & Architecture Guides
 
+* [**Showcase API Inventory**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/showcase/api-inventory.md) — Complete 9-column Roslyn AST inventory of all 16 packages and Showcase mappings.
+* [**Showcase Functional Map**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/showcase/functional-map.md) — Archetype II transitions, 5 formal invariant axes, and Mermaid 12 diagrams.
 * [**Quick Start Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/quickstart.md) — 5-minute setup with minimal configuration across all database providers.
 * [**Getting Started Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/getting-started.md) — End-to-end integration walkthrough from zero to production.
 * [**Architecture & Invariants**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/architecture.md) — Architectural blueprint, C4 diagrams, sequence flows, and cryptographic models.
-* [**Public API Reference**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/api-reference.md) — Complete Microsoft Learn-style specification for all types, options, and methods.
-* [**Cookbook & Recipes**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/cookbook.md) — Ready-to-use production recipes for HttpContext claims, GDPR redaction, batching, and testing.
+* [**Public API Reference**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/api-reference.md) — Complete Microsoft Learn-style 12-section specification for all types, options, and methods.
+* [**Cookbook & Recipes**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/cookbook.md) — Ready-to-use 7-section production recipes for actor resolution, GDPR crypto-shredding, outbox, and testing.
 * [**Best Practices & Security**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/best-practices.md) — Forensic data protection, keyset pagination, and HMAC key management.
-* [**Performance Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/performance-guide.md) — UUIDv7 B-Tree efficiency, keyset pagination seek $O(1)$, batching benchmarks, and connection pooling.
+* [**Performance Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/performance.md) — UUIDv7 B-Tree efficiency, keyset pagination seek $O(1)$, batching benchmarks, and connection pooling.
 * [**Troubleshooting Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/troubleshooting.md) — Diagnostic procedures for DI configuration fixes, batch tenant boundaries, and Native AOT.
 * [**Frequently Asked Questions (FAQ)**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/faq.md) — Conceptual, operational, and architectural FAQ.
 * [**Migration Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/migration-guide.md) — Version upgrade checklist and database schema migration scripts.
+* [**v2.0.0 to v3.0.0 Migration Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/migration-v3.md) — Breaking changes (`BC-016`..`BC-021`), `ApiCompat` remediation, and `UNNEST` batch upgrade checklist.
 * [**CI/CD & Quality Gates**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/ci-cd-and-quality.md) — CI pipeline, branch strategy, 100% coverage, and Stryker mutation testing policies.
-* [**Mutation Testing Score**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/mutation-score.md) — Exhaustive mutant kill rates and branch/mutation metrics across all 15 packages.
+* [**Mutation Testing Score**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/mutation-score.md) — Exhaustive mutant kill rates and branch/mutation metrics across all 16 packages.
 * [**Anti-Patterns & Defenses**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/anti-patterns.md) — Analysis of structural anti-patterns in DIY audit systems and architectural countermeasures.
 * [**Functional Map**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/functional-map.md) — Comprehensive visual capability matrix, bounded contexts, and module taxonomy.
-* [**Architectural Decision Records (ADRs)**](https://github.com/ericksonlopezf/dotnet-auditing/tree/main/docs/decisions) — ADRs documenting immutable storage, UUIDv7, RLS isolation, and Native AOT decisions.
+* [**Architectural Decision Records (ADRs)**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/decisions/index.md) — ADRs documenting immutable storage, UUIDv7, RLS isolation, and Native AOT decisions.
 
 ---
 
@@ -200,17 +216,20 @@ dotnet add package EricksonLopez.Auditing.EntityFrameworkCore
 ### 3. Resilience, Security & Observability Extensions
 
 ```bash
-# Roslyn Diagnostic Analyzers & Code Fixes
-dotnet add package EricksonLopez.Auditing.Analyzers
-
-# Azure Key Vault Cryptographic Key Rotation
-dotnet add package EricksonLopez.Auditing.AzureKeyVault
-
-# Transactional Outbox Pattern for Resilient Dispatch
-dotnet add package EricksonLopez.Auditing.Outbox
-
 # OpenTelemetry Semantic Tracing & Metrics
 dotnet add package EricksonLopez.Auditing.OpenTelemetry
+
+# Serilog Sensitive Data Destructuring Policy
+dotnet add package EricksonLopez.Auditing.Serilog
+
+# Azure Key Vault KMS HMAC Integrity & Key Rotation
+dotnet add package EricksonLopez.Auditing.AzureKeyVault
+
+# Transactional Outbox Asynchronous Audit Persistence
+dotnet add package EricksonLopez.Auditing.Outbox
+
+# Compile-Time Roslyn Diagnostic Analyzers (AUD001, AUD004)
+dotnet add package EricksonLopez.Auditing.Analyzers
 
 # Testing Infrastructure & Test Doubles
 dotnet add package EricksonLopez.Auditing.Testing
@@ -368,12 +387,15 @@ var changes = new List<AuditChange>
 ### Use Case 1: Clean Architecture / CQRS Command Handler
 
 ```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using EricksonLopez.Auditing;
-using MediatR;
+using EricksonLopez.Mediator;
 
-public sealed record UpdateUserEmailCommand(string UserId, string NewEmail, string TenantId) : IRequest;
+public sealed record UpdateUserEmailCommand(string UserId, string NewEmail, string TenantId) : ICommand<Unit>;
 
-public sealed class UpdateUserEmailCommandHandler : IRequestHandler<UpdateUserEmailCommand>
+public sealed class UpdateUserEmailCommandHandler : ICommandHandler<UpdateUserEmailCommand, Unit>
 {
     private readonly IUserRepository _repository;
     private readonly IAuditStore _auditStore;
@@ -389,12 +411,12 @@ public sealed class UpdateUserEmailCommandHandler : IRequestHandler<UpdateUserEm
         _actorProvider = actorProvider;
     }
 
-    public async Task Handle(UpdateUserEmailCommand command, CancellationToken ct)
+    public async ValueTask<Unit> Handle(UpdateUserEmailCommand command, CancellationToken cancellationToken)
     {
-        var user = await _repository.GetByIdAsync(command.UserId, ct);
+        var user = await _repository.GetByIdAsync(command.UserId, cancellationToken);
         var oldEmail = user.Email;
         user.UpdateEmail(command.NewEmail);
-        await _repository.SaveChangesAsync(ct);
+        await _repository.SaveChangesAsync(cancellationToken);
 
         var auditRecord = new AuditRecord
         {
@@ -408,7 +430,8 @@ public sealed class UpdateUserEmailCommandHandler : IRequestHandler<UpdateUserEm
             Changes = new[] { new AuditChange("Email", oldEmail, command.NewEmail) }
         };
 
-        await _auditStore.AppendAsync(auditRecord, ct);
+        await _auditStore.AppendAsync(auditRecord, cancellationToken);
+        return Unit.Value;
     }
 }
 ```
@@ -431,7 +454,7 @@ public sealed class FinancialTransferService
             Id = AuditId.NewId(),
             OccurredAt = DateTimeOffset.UtcNow,
             Actor = new AuditActor(AuditActorType.User, "usr-ops-42", "Finance Lead"),
-            Action = new AuditAction("TRANSFER_FUNDS", "Execute cross-account transfer"),
+            Action = new AuditAction("TRANSFER_FUNDS"),
             Resource = new AuditResource("Transfer", Guid.NewGuid().ToString(), "Account", sourceAcc),
             Outcome = AuditOutcome.Success,
             Context = new AuditContext(tenantId, "CoreBankingEngine"),
@@ -479,6 +502,12 @@ using System.Security.Claims;
 using EricksonLopez.Auditing;
 using Microsoft.AspNetCore.Http;
 
+// DI Registration:
+services.AddHttpContextAccessor();
+services.AddAuditing()
+    .UseActorProvider<HttpContextAuditActorProvider>()
+    .UsePostgreSql(opts => opts.ConnectionFactory = () => new NpgsqlConnection(connectionString));
+
 public sealed class HttpContextAuditActorProvider : IAuditActorProvider
 {
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -491,7 +520,7 @@ public sealed class HttpContextAuditActorProvider : IAuditActorProvider
     public AuditActor GetCurrentActor()
     {
         var user = _httpContextAccessor.HttpContext?.User;
-        if (user is null || !user.Identity?.IsAuthenticated == true)
+        if (user?.Identity?.IsAuthenticated != true)
         {
             return AuditActor.Anonymous;
         }
@@ -506,12 +535,6 @@ public sealed class HttpContextAuditActorProvider : IAuditActorProvider
         return new AuditActor(AuditActorType.User, userId, name);
     }
 }
-
-// DI Registration:
-services.AddHttpContextAccessor();
-services.AddAuditing()
-    .UseActorProvider<HttpContextAuditActorProvider>()
-    .UsePostgreSql(opts => ...);
 ```
 
 ### Use Case 5: Keyset Pagination for Compliance Audit Log Exporters
@@ -621,7 +644,8 @@ services.AddAuditing(cfg =>
 services.AddAuditing().UsePostgreSql(opts =>
 {
     opts.ConnectionFactory = () => new NpgsqlConnection("Host=db;Database=audit;Username=app;Password=...");
-    opts.CommandTimeoutSeconds = 30;
+    opts.Schema = "audit";
+    opts.Table = "records";
 });
 
 // Microsoft SQL Server
@@ -649,12 +673,9 @@ services.AddAuditing().UseOracle(opts =>
 });
 
 // MongoDB
-services.AddAuditing().AddMongoDbAuditStore(opts =>
-{
-    opts.ConnectionString = "mongodb://cluster.internal:27017";
-    opts.DatabaseName = "enterprise_auditing";
-    opts.CollectionName = "records";
-});
+services.AddAuditing().UseMongoDb(
+    sp => sp.GetRequiredService<IMongoClient>().GetDatabase("enterprise_auditing"),
+    opts => { opts.CollectionName = "records"; });
 ```
 
 ### OpenTelemetry Observability
@@ -669,9 +690,11 @@ builder.Services.AddOpenTelemetry()
 public async Task ProcessAsync(AuditRecord record, IAuditStore store, CancellationToken ct)
 {
     await store.AppendAsync(record, ct);
-    record.EnrichCurrentActivity(); // Adds audit.actor.id, audit.action.code, audit.resource.type semantic tags
+    record.EnrichCurrentActivity(); // Adds audit.actor_id, audit.action_code, audit.resource_type semantic tags
 }
 ```
+
+> **Telemetry Version Note:** `AuditActivitySource.Source` and `AuditMetrics` emit instrumentation schema version `"3.1.0"` (preserved ABI constant across `3.0.0` packages).
 
 ### Native AOT & System.Text.Json Source Generation
 
@@ -718,9 +741,10 @@ app.MapPost("/api/v1/orders/{id}/approve", async (string id, IAuditStore auditSt
 
 The `EricksonLopez.Auditing.Analyzers` package enforces compile-time architectural integrity, resource safety, and context propagation rules:
 
-| Diagnostic ID | Severity | Category | Description | CodeFix |
+| Diagnostic ID | Severity | Category | Description | Recommended Remediation |
 |---|---|---|---|---|
-| `AUD001` | Warning | Usage | Enforces that `AuditScope.Begin(...)` is captured within a `using` statement or `using` declaration to prevent ambient `AsyncLocal<T>` context leakage into surrounding asynchronous execution flows. | Wrap invocation in `using var scope = AuditScope.Begin();` |
+| `AUD001` | Warning | Usage | Enforces that `AuditScope.Begin(...)` is captured within a `using` statement, `using` declaration, or returned/assigned for deterministic disposal to prevent ambient `AsyncLocal<T>` context leakage. | Wrap invocation in `using var scope = AuditScope.Begin();` |
+| `AUD004` | Warning | Reliability | Detects synchronous blocking calls (`.Result`, `.Wait()`, `.GetAwaiter().GetResult()`) on `Task`/`ValueTask` returned by `EricksonLopez.Auditing` async methods to prevent thread-pool starvation and deadlocks. | Use `await` instead of blocking synchronously |
 
 ---
 
@@ -786,28 +810,26 @@ public sealed class OrderProcessingTests
 
 ### Quality Metrics & Test Coverage
 
-* **Line Coverage:** **100.0%** (2,791 / 2,791 lines across 12 packages)
-* **Branch Coverage:** **100.0%** (570 / 570 branches)
-* **Method Coverage:** **100.0%** (579 / 579 methods across 63 classes)
-* **Mutation Testing (Stryker.NET):** **≥ 99.0%** Mutation Score (1,400+ mutants killed across 12 packages)
+* **Line Coverage:** **100.0%** (2,791 / 2,791 coverable lines across 12 assemblies — `coveragereport/Summary.md`)
+* **Branch Coverage:** **97.8%** (558 / 570 branches — `coveragereport/Summary.md`)
+* **Mutation Testing (Stryker.NET):** **≥ 95.0%** universal `break` gate across all source-bearing packages
 
 ---
 
 ## ⚡ Performance Benchmarks
 
-> **Environment:** .NET 10.0.10, X64 RyuJIT AVX-512, BenchmarkDotNet v0.15.8
+> **Environment:** BenchmarkDotNet v0.15.8, Windows 11, `.NET 10.0.14` (`benchmarks/results/baseline.json`)
 
 ### Primary Benchmark Operations
 
-| Method | Mean | StdDev | Allocated | Allocation Overhead |
-|---|---:|---:|---:|:---:|
-| `AuditId.NewId()` (UUIDv7 Monotonic) | 18.24 ns | 0.21 ns | **0 B** | Zero Heap Allocation |
-| `Guid.NewGuid()` (UUIDv4 Random) | 16.85 ns | 0.18 ns | **0 B** | Zero Heap Allocation |
-| `HmacIntegrity.ComputeHash()` | 412.30 ns | 4.80 ns | 168 B | SHA-256 Digest |
-| `HmacIntegrity.VerifyHash()` | 418.15 ns | 5.12 ns | 168 B | Constant-Time Comparison |
-| `SensitivityPipeline.Apply()` (8 fields) | 182.40 ns | 2.10 ns | 96 B | Sanitized Output |
-| `InMemoryStore.AppendSingleRecord()` | 45.12 ns | 0.65 ns | 32 B | Lock-free Index Insertion |
-| `InMemoryStore.QueryWithKeysetFilter()` | 320.80 ns | 3.90 ns | 240 B | $O(1)$ Keyset Seek |
+| Method | Mean | Allocated | Notes |
+|---|---:|---:|---|
+| `AuditId.NewId()` (`GenerateAuditId`) | **70.45 ns** | **0 B** | RFC 9562 UUIDv7 Zero Heap Allocation |
+| `HmacAuditIntegrityService.ComputeHash()` (`ComputeHash`) | **489.34 ns** | 152 B | Length-prefixed canonical HMAC-SHA256 |
+| `HmacAuditIntegrityService.Verify()` (`VerifyHash`) | **677.77 ns** | 152 B | Constant-time digest verification |
+| `AuditSensitivityPipeline.ApplyAsync()` (`ApplySensitivityPipelineAsync`) | **192.45 ns** | 120 B | Denylist, surrogate-safe truncation & hygiene |
+| `InMemoryAuditStore.AppendAsync()` (`AppendSingleRecord`) | **10.93 ns** | 16 B | Lock-free indexed append |
+| `InMemoryAuditStore.QueryAsync()` (`QueryWithKeysetFilter`) | **20,742.28 ns** (`20.74 µs`) | 22,184 B | Keyset cursor query over in-memory dataset |
 
 ### High-Throughput Batch Ingestion Benchmark (`AppendBatchAsync`)
 
@@ -823,76 +845,77 @@ public sealed class OrderProcessingTests
 
 ### Target Framework & Platform Matrix
 
-| Package | .NET 8.0 LTS | .NET 9.0 STS | .NET 10.0 | NativeAOT | Trimmable | Multi-Tenant Isolation Strategy |
-|---|:---:|:---:|:---:|:---:|:---:|---|
-| `EricksonLopez.Auditing.Abstractions` | ✅ | ✅ | ✅ | ✅ | ✅ | Contract Agnostic (Zero dependencies) |
-| `EricksonLopez.Auditing` | ✅ | ✅ | ✅ | ✅ | ✅ | Ambient `AsyncLocal<T>` Scope |
-| `EricksonLopez.Auditing.PostgreSql` | ✅ | ✅ | ✅ | ✅ | ✅ | PostgreSQL `FORCE ROW LEVEL SECURITY` |
-| `EricksonLopez.Auditing.SqlServer` | ✅ | ✅ | ✅ | ✅ | ✅ | `SESSION_CONTEXT` + Security Policy |
-| `EricksonLopez.Auditing.Sqlite` | ✅ | ✅ | ✅ | ✅ | ✅ | Local File / Database Connection Separation |
-| `EricksonLopez.Auditing.MySql` | ✅ | ✅ | ✅ | ✅ | ✅ | Session Variables (`@audit_tenant_id`) |
-| `EricksonLopez.Auditing.Oracle` | ✅ | ✅ | ✅ | ✅ | ✅ | `DBMS_SESSION` Virtual Private Database |
-| `EricksonLopez.Auditing.MongoDb` | ✅ | ✅ | ✅ | ✅ | ✅ | Multi-tenant BSON Document Partitioning |
-| `EricksonLopez.Auditing.Dapper` | ✅ | ✅ | ✅ | ✅ | ✅ | Connection-Agnostic ANSI SQL |
-| `EricksonLopez.Auditing.EntityFrameworkCore` | ✅ | ✅ | ✅ | ⚠️ | ⚠️ | Multi-tenant Index & Query Filters |
-| `EricksonLopez.Auditing.OpenTelemetry` | ✅ | ✅ | ✅ | ✅ | ✅ | W3C TraceContext Activity Enrichment |
-| `EricksonLopez.Auditing.Testing` | ✅ | ✅ | ✅ | ✅ | ✅ | In-Memory Partitioned Isolation |
-| `EricksonLopez.Auditing.Analyzers` | ✅ | ✅ | ✅ | N/A | N/A | Roslyn Diagnostic Rules & CodeFixes (`netstandard2.0`) |
-| `EricksonLopez.Auditing.AzureKeyVault` | ✅ | ✅ | ✅ | ✅ | ✅ | Azure Key Vault KMS Cryptographic Key Rotation |
-| `EricksonLopez.Auditing.Outbox` | ✅ | ✅ | ✅ | ✅ | ✅ | Transactional Outbox Decorator & Channel Buffering |
+| Package | Target Framework | NativeAOT | Trimmable | Multi-Tenant Isolation Strategy |
+|---|:---:|:---:|:---:|---|
+| `EricksonLopez.Auditing.Abstractions` | `net10.0` | ✅ | ✅ | Contract Agnostic (Minimal dependencies: `M.E.DI.Abstractions` — see [ADR-0008](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/docs/decisions/adr-0008-decoupled-storage-provider-spi.md)) |
+| `EricksonLopez.Auditing` | `net10.0` | ✅ | ✅ | Ambient `AsyncLocal<T>` Scope |
+| `EricksonLopez.Auditing.PostgreSql` | `net10.0` | ⚠️ | ⚠️ | PostgreSQL `FORCE ROW LEVEL SECURITY` (`IsAotCompatible=true` in MSBuild, Partial under `Dapper` `Reflection.Emit`) |
+| `EricksonLopez.Auditing.SqlServer` | `net10.0` | ⚠️ | ⚠️ | `SESSION_CONTEXT` + Security Policy (`IsAotCompatible=true` in MSBuild, Partial under `Dapper` `Reflection.Emit`) |
+| `EricksonLopez.Auditing.Sqlite` | `net10.0` | ⚠️ | ⚠️ | Local File / Database Connection Separation (`IsAotCompatible=true` in MSBuild, Partial under `Dapper` `Reflection.Emit`) |
+| `EricksonLopez.Auditing.MySql` | `net10.0` | ⚠️ | ⚠️ | `utf8mb4_bin` Binary Collation + `@audit_tenant_id` Session Variable (`IsAotCompatible=true` in MSBuild, Partial under `Dapper` `Reflection.Emit`) |
+| `EricksonLopez.Auditing.Oracle` | `net10.0` | ⚠️ | ⚠️ | `DBMS_SESSION` Virtual Private Database (`DBMS_RLS`; `IsAotCompatible=true` in MSBuild, Partial under `Dapper` `Reflection.Emit`) |
+| `EricksonLopez.Auditing.MongoDb` | `net10.0` | ❌ | ❌ | Multi-tenant BSON Document Partitioning (`IsAotCompatible=false`, `EnableTrimAnalyzer=false`) |
+| `EricksonLopez.Auditing.Dapper` | `net10.0` | ⚠️ | ⚠️ | Connection-Agnostic ANSI SQL (`IsAotCompatible=true` in MSBuild, Partial under `Dapper` `Reflection.Emit`) |
+| `EricksonLopez.Auditing.EntityFrameworkCore` | `net10.0` | ❌ | ❌ | Multi-tenant Index & Query Filters (`IsAotCompatible=false`, `EnableTrimAnalyzer=false`) |
+| `EricksonLopez.Auditing.OpenTelemetry` | `net10.0` | ✅ | ✅ | W3C TraceContext Activity Enrichment & Metrics |
+| `EricksonLopez.Auditing.Serilog` | `net10.0` | ⚠️ | ⚠️ | Serilog `IDestructuringPolicy` PII Redaction (`IsAotCompatible=true` in MSBuild, depends on `Serilog`) |
+| `EricksonLopez.Auditing.Testing` | `net10.0` | ✅ | ✅ | In-Memory Partitioned Isolation |
+| `EricksonLopez.Auditing.Analyzers` | `netstandard2.0` | N/A | N/A | Roslyn Diagnostic Rules (`AUD001`, `AUD004`; `netstandard2.0`) |
+| `EricksonLopez.Auditing.AzureKeyVault` | `net10.0` | ⚠️ | ⚠️ | Azure Key Vault KMS Cryptographic Key Rotation (`IsAotCompatible=true` in MSBuild, depends on `Azure.Identity` / `Azure.Security.KeyVault.Secrets`) |
+| `EricksonLopez.Auditing.Outbox` | `net10.0` | ✅ | ✅ | Transactional Outbox Decorator & Channel Buffering |
 
 ### Multi-Tenant Database Security Mechanisms
 
-| Database Engine | Native Security Mechanism | Session Command Executed Before Query |
+| Database Engine | Native Security Mechanism | Session / Isolation Command Executed |
 |---|---|---|
-| **PostgreSQL** | Row-Level Security (`FORCE ROW LEVEL SECURITY`) | `SELECT set_config('audit.tenant_id', @TenantId, false);` |
+| **PostgreSQL** | Row-Level Security (`FORCE ROW LEVEL SECURITY`) | `SELECT set_config('audit.tenant_id', @TenantId, true);` |
 | **SQL Server** | Security Policy + Session Context | `EXEC sp_set_session_context @key=N'TenantId', @value=@TenantId, @read_only=0;` |
-| **MySQL / MariaDB** | Session Variables + InnoDB Composite Index | `SET @audit_tenant_id = @TenantId;` |
-| **Oracle Database** | `DBMS_SESSION` Virtual Private Database (VPD) | `DBMS_SESSION.SET_IDENTIFIER(@TenantId);` |
+| **MySQL / MariaDB** | `utf8mb4_bin` Binary Collation + InnoDB Composite Index | `SET @audit_tenant_id = @TenantId;` (paired with ordinal `WHERE tenant_id = @TenantId`; MySQL has no native row-level policy engine) |
+| **Oracle Database** | `DBMS_SESSION` Virtual Private Database (VPD) | `DBMS_SESSION.SET_IDENTIFIER(@TenantId);` (enforced by `AUDIT_TENANT_VPD_POLICY`) |
 | **SQLite** | Database File Separation / Memory Isolation | Local connection parameterization |
 | **MongoDB** | BSON Partitioning & Tenant Indexes | `{ tenant_id: @TenantId, ... }` |
 
----
+> **Target Framework & Lifecycle Policy**: Pure `.NET 10` (`net10.0` Modern LTS) runtime floor with zero legacy polyfills — Full Native AOT & trimming compliance across Group A (`Abstractions`, `Core`, `Outbox`, `OpenTelemetry`, `Testing`), driver-constrained (`Dapper`/`AzureKeyVault`/`Serilog`) or explicit `IsAotCompatible=false` (`EntityFrameworkCore`, `MongoDb`) on Group B storage/KMS adapters, and `.NET Standard 2.0` (`netstandard2.0`) exclusively for Roslyn analyzers.
 
-> 🛡️ **Target Framework & Lifecycle Policy**: First-class multi-targeting across `.NET 10` (Modern LTS), `.NET 9` (STS), and `.NET 8` (Enterprise LTS) — along with `.NET Standard 2.0` for Roslyn analyzers and source generators — is actively maintained. Full backward compatibility is guaranteed until Microsoft officially reaches End-of-Life (EOL) for .NET 8 and .NET 9 in November 2026, at which milestone the ecosystem will transition to .NET 10 and .NET 11.
+---
 
 ## 🏛️ Architecture & Design Principles
 
 ### End-to-End Pipeline Architecture
 
 ```mermaid
-graph TD
-    A[Caller / Application Service] -->|Ambient Scope Context| B[EricksonLopez.Auditing Core Engine]
-    B -->|PII Sanitization & Denylist| C[AuditSensitivityPipeline]
-    B -->|HMAC-SHA256 Digest| D[HmacAuditIntegrityService]
-    B -->|Storage SPI IAuditStore| E[Storage Adapter Layer]
-    
-    subgraph Storage Engines
-        E --> F[PostgreSqlAuditStore - FORCE RLS]
-        E --> G[SqlServerAuditStore - SESSION_CONTEXT]
-        E --> H[SqliteAuditStore - Dapper / Disk]
-        E --> I[MySqlAuditStore - Session Variables]
-        E --> J[OracleAuditStore - DBMS_SESSION VPD]
-        E --> K[MongoAuditStore - BSON Partitioning]
-        E --> L[EfCoreAuditStore - AuditDbContext]
-        E --> M[DapperAuditStore - Generic ANSI SQL]
-        E --> N[InMemoryAuditStore - Test Doubles]
+flowchart TD
+    A["Caller / Application Service"] -->|"Ambient Scope Context"| B["EricksonLopez.Auditing Core Engine"]
+    B -->|"PII Sanitization & Denylist"| C["AuditSensitivityPipeline"]
+    B -->|"HMAC-SHA256 Digest"| D["HmacAuditIntegrityService"]
+    B -->|"Storage SPI IAuditStore"| E["Storage Adapter Layer"]
+
+    subgraph StorageEngines["Storage Engines"]
+        E --> F["PostgreSqlAuditStore - FORCE RLS"]
+        E --> G["SqlServerAuditStore - SESSION_CONTEXT"]
+        E --> H["SqliteAuditStore - Dapper / Disk"]
+        E --> I["MySqlAuditStore - Session Variables"]
+        E --> J["OracleAuditStore - DBMS_SESSION VPD"]
+        E --> K["MongoAuditStore - BSON Partitioning"]
+        E --> L["EfCoreAuditStore - AuditDbContext"]
+        E --> M["DapperAuditStore - Generic ANSI SQL"]
+        E --> N["InMemoryAuditStore - Test Doubles"]
     end
-    
-    B -->|W3C TraceContext & Counters| O[EricksonLopez.Auditing.OpenTelemetry]
+
+    B -->|"W3C TraceContext & Counters"| O["EricksonLopez.Auditing.OpenTelemetry"]
 ```
 
 ### Forensic Record Lifecycle & State Transitions
 
 ```mermaid
-stateDiagram-v8
-    [*] --> Draft: Instantiation (AuditRecord)
-    Draft --> Sanitized: AuditSensitivityPipeline (Denylist & Redaction)
-    Sanitized --> Sealed: HmacAuditIntegrityService (Predecessor Hash Chain)
-    Sealed --> Persisting: IAuditStore.AppendAsync() / AppendBatchAsync()
-    Persisting --> Committed: Database Level Multi-Tenant Persistence
-    Persisting --> Failed: Store Unavailable / Storage Exception
-    Failed --> Compensated: FailClosed (Abort) / FailOpen (Log & Continue)
+stateDiagram-v2
+    [*] --> Draft : "Instantiation (AuditRecord)"
+    Draft --> Sanitized : "AuditSensitivityPipeline (Denylist & Redaction)"
+    Sanitized --> Sealed : "HmacAuditIntegrityService (Predecessor Hash Chain)"
+    Sealed --> Persisting : "IAuditStore.AppendAsync() / AppendBatchAsync()"
+    Persisting --> Committed : "Database Level Multi-Tenant Persistence"
+    Persisting --> Failed : "Store Unavailable / Storage Exception"
+    Failed --> Compensated : "FailClosed (Abort) / FailOpen (Log & Continue)"
     Committed --> [*]
     Compensated --> [*]
 ```
@@ -902,49 +925,51 @@ stateDiagram-v8
 ```mermaid
 sequenceDiagram
     autonumber
-    participant App as Application Service
-    participant Scope as AuditScope (AsyncLocal)
-    participant Core as Auditing Core Engine
-    participant Sens as AuditSensitivityPipeline
-    participant HMAC as HmacAuditIntegrityService
-    participant Store as IAuditStore (e.g. PostgreSQL)
-    participant OTel as OpenTelemetry
+    participant App as "Application Service"
+    participant Scope as "AuditScope (AsyncLocal)"
+    participant Core as "Auditing Core Engine"
+    participant Sens as "AuditSensitivityPipeline"
+    participant HMAC as "HmacAuditIntegrityService"
+    participant Store as "IAuditStore (PostgreSQL)"
+    participant OTel as "OpenTelemetry"
 
-    App->>Scope: Begin(metadata) / WithMetadata(key, value)
-    App->>Core: AppendAsync(AuditRecord)
-    Core->>Sens: Apply(record.Changes)
-    Sens-->>Core: Sanitized Changes (Redacted / Filtered)
+    App->>Scope: "Begin(metadata) / WithMetadata(key, value)"
+    App->>Core: "AppendAsync(AuditRecord)"
+    Core->>Sens: "SanitizeAsync(record)"
+    Sens-->>Core: "Sanitized Changes (Redacted / Filtered)"
     opt Integrity Chain Enabled
-        Core->>HMAC: ComputeHash(record, previousHash)
-        HMAC-->>Core: SHA-256 Digest
+        Core->>HMAC: "ComputeHash(record, previousHash)"
+        HMAC-->>Core: "SHA-256 Digest"
     end
-    Core->>Store: AppendAsync(sanitizedRecord)
-    Store->>Store: Set RLS / Session Context
-    Store->>Store: INSERT INTO records (...)
-    Core->>OTel: EnrichCurrentActivity() & Increment Counters
-    Core-->>App: ValueTask Completed
+    Core->>Store: "AppendAsync(sanitizedRecord)"
+    Store->>Store: "Set RLS / Session Context"
+    Store->>Store: "INSERT INTO records"
+    Core->>OTel: "EnrichCurrentActivity() & Increment Counters"
+    Core-->>App: "ValueTask Completed"
 ```
 
 ### Cryptographic HMAC-SHA256 Chaining Model
 
-$$\text{CanonicalBytes} = \text{Id} \parallel \text{OccurredAtMs} \parallel \text{TenantId} \parallel \text{ActorType} \parallel \text{ActorId} \parallel \text{DisplayName} \parallel \text{ActionCode} \parallel \text{ResourceType} \parallel \text{ResourceId} \parallel \text{AggregateType} \parallel \text{AggregateId} \parallel \text{Outcome} \parallel \text{ErrorCode} \parallel \text{CorrelationId} \parallel \text{CausationId} \parallel \text{RequestId} \parallel \text{IpAddress} \parallel \text{UserAgent} \parallel \text{Source} \parallel \text{PreviousHash}$$
+Every field uses length-prefixed framing (`length~value|` or `-1~|` for `null`), followed by sorted `Changes` (`count#field|old|new|redacted|...`), optional `sec1#` extended security plane/impersonation block, and optional `key1#` (`KeyId`):
 
-> **Note:** The formula above reflects all fields included in the canonical hash computation as implemented in `HmacAuditIntegrityService`. Additional fields beyond the minimal set described in ADR-0004 are included to provide stronger tamper evidence.
+$$\text{CanonicalBytes} = \text{Id} \parallel \text{OccurredAtMs} \parallel \text{TenantId} \parallel \text{Source} \parallel \text{ActorType} \parallel \text{ActorId} \parallel \text{DisplayName} \parallel \text{ActionCode} \parallel \text{ResourceType} \parallel \text{ResourceId} \parallel \text{AggregateType} \parallel \text{AggregateId} \parallel \text{Outcome} \parallel \text{ErrorCode} \parallel \text{CorrelationId} \parallel \text{CausationId} \parallel \text{RequestId} \parallel \text{IpAddress} \parallel \text{UserAgent} \parallel \text{IdempotencyKey} \parallel \text{PreviousHash} \parallel \text{Changes} \parallel [\text{sec1\#}] \parallel [\text{key1\#}]$$
 
-$$\text{IntegrityHash} = \text{HMAC-SHA256}(\text{Key}_{\text{tenant}}, \text{CanonicalBytes})$$
+> **Note:** Length-prefixed framing prevents delimiter-collision attacks, deterministic ordinal tuple sorting `(Field, IsRedacted, OldValue, NewValue)` guarantees invariant change ordering, and `sec1#` / `key1#` bind security-plane metadata and key rotation versions (`KeyId`) when present.
+
+$$\text{IntegrityHash} = \text{HMAC-SHA256}(\text{Key}_{\text{tenant},\text{keyId}}, \text{CanonicalBytes})$$
 
 ```mermaid
-graph LR
-    subgraph Audit Record Cryptographic Chain (Tenant A)
-        R1["Record #1 (Genesis)<br/>PrevHash: null<br/>Hash: 8234ff..."] -->|Links to| R2["Record #2<br/>PrevHash: 8234ff...<br/>Hash: a0ee97..."]
-        R2 -->|Links to| R3["Record #3<br/>PrevHash: a0ee97...<br/>Hash: 3ed424..."]
+flowchart LR
+    subgraph AuditChain["Audit Record Cryptographic Chain (Tenant A)"]
+        R1["Record #1 (Genesis) | PrevHash: null | Hash: 8234ff"] -->|"Links to"| R2["Record #2 | PrevHash: 8234ff | Hash: a0ee97"]
+        R2 -->|"Links to"| R3["Record #3 | PrevHash: a0ee97 | Hash: 3ed424"]
     end
 ```
 
 ### Clean Architectural Package Layering
 
 ```mermaid
-graph TD
+flowchart TD
     classDef abstract fill:#4a154b,stroke:#fff,stroke-width:2px,color:#fff;
     classDef core fill:#005a9c,stroke:#fff,stroke-width:2px,color:#fff;
     classDef adapter fill:#2e7d32,stroke:#fff,stroke-width:2px,color:#fff;
@@ -952,9 +977,13 @@ graph TD
 
     Abs["EricksonLopez.Auditing.Abstractions"]:::abstract
     Core["EricksonLopez.Auditing (Core)"]:::core
+    Anlz["EricksonLopez.Auditing.Analyzers"]:::core
+    AKV["EricksonLopez.Auditing.AzureKeyVault"]:::adapter
+    Out["EricksonLopez.Auditing.Outbox"]:::adapter
     OTel["EricksonLopez.Auditing.OpenTelemetry"]:::adapter
+    Ser["EricksonLopez.Auditing.Serilog"]:::adapter
     Testing["EricksonLopez.Auditing.Testing"]:::test
-    
+
     PG["EricksonLopez.Auditing.PostgreSql"]:::adapter
     MS["EricksonLopez.Auditing.SqlServer"]:::adapter
     My["EricksonLopez.Auditing.MySql"]:::adapter
@@ -965,10 +994,13 @@ graph TD
     Mon["EricksonLopez.Auditing.MongoDb"]:::adapter
 
     Core --> Abs
+    Core -.->|"Analyzer"| Anlz
+    AKV --> Abs
+    Out --> Abs
     OTel --> Abs
+    Ser --> Core
     Testing --> Abs
-    Testing --> Core
-    
+
     PG --> Abs
     MS --> Abs
     My --> Abs
@@ -1023,26 +1055,24 @@ graph TD
 
 ### 6. Native AOT Compilation Warnings (`IL2026` / `IL3050`)
 * **Root Cause**: Custom serializers using unconstrained runtime reflection instead of compile-time source generation.
-* **Solution**: Utilize the built-in `AuditJsonContext` or register custom types using `[JsonSerializable]`.
+* **Solution**: Declare a `[JsonSerializable]` `JsonSerializerContext` (as demonstrated by `ShowcaseJsonContext` in Showcase Level 02) and target Group A AOT-compatible packages (`Abstractions`, `Core`, `Outbox`, `OpenTelemetry`, `Testing`).
 
 ---
 
 ## 🌐 Part of the EricksonLopez Ecosystem
 
-`EricksonLopez.Auditing` is part of the high-performance, enterprise-grade open-source .NET ecosystem:
+`EricksonLopez.Auditing` is part of the `EricksonLopez.*` open-source .NET library suite:
 
 * 🧱 [**EricksonLopez.SharedKernel**](https://github.com/ericksonlopezf/dotnet-shared-kernel) — Foundational Domain Primitives, Specifications, and Event Dispatching.
 * ⚡ [**EricksonLopez.Result**](https://github.com/ericksonlopezf/dotnet-result) — High-Performance Struct-Based Result Pattern & Railway-Oriented Programming.
-* 🔍 [**EricksonLopez.Specification**](https://github.com/ericksonlopezf/dotnet-specification) — Composable, AOT-First Specification Pattern for Query Optimization.
-* 🛡️ [**EricksonLopez.Functional**](https://github.com/ericksonlopezf/dotnet-functional) — Functional Domain Modeling, Option Types, and Pattern Matching.
-* ✅ [**EricksonLopez.Validation**](https://github.com/ericksonlopezf/dotnet-validation) — High-Throughput Zero-Allocation Business Validation Engine.
 * 📜 **EricksonLopez.Auditing** — Native AOT Multi-Tenant Cryptographically Verifiable Audit Trail.
 * 🏢 [**EricksonLopez.MultiTenancy**](https://github.com/ericksonlopezf/dotnet-multitenancy) — Multi-Tenant Resolution, Ambient Context, and PostgreSQL RLS Isolation.
-* 📬 [**EricksonLopez.Mediator**](https://github.com/ericksonlopezf/dotnet-mediator) — Zero-Allocation Struct-Based In-Process Messaging & CQRS Pipeline.
+* 📬 [**EricksonLopez.Mediator**](https://github.com/ericksonlopezf/dotnet-mediator) — Zero-Allocation Struct-Based In-Process Messaging & CQRS Pipeline (co-hosting `EricksonLopez.Validation`).
 * 🔐 [**EricksonLopez.Security**](https://github.com/ericksonlopezf/dotnet-security) — Cryptographic Security Primitives, Token Protection, and Vault Integrations.
-* 📊 [**EricksonLopez.Observability**](https://github.com/ericksonlopezf/dotnet-observability) — Unified OpenTelemetry Metrics, W3C Distributed Tracing, and Diagnostics.
-* 🔄 [**EricksonLopez.Concurrency**](https://github.com/ericksonlopezf/dotnet-concurrency) — Async Coordination Primitives, Channels, and Lock-Free Synchronization.
-* 🛡️ [**EricksonLopez.Resilience**](https://github.com/ericksonlopezf/dotnet-resilience) — Fault Tolerance, Circuit Breakers, Bulkheads, and Retry Policies.
+* 📦 [**EricksonLopez.Outbox**](https://github.com/ericksonlopezf/dotnet-outbox) — Transactional Outbox & Inbox Pattern for Guaranteed Delivery.
+* 📄 [**EricksonLopez.Pagination**](https://github.com/ericksonlopezf/dotnet-pagination) — Keyset Cursor Pagination, Dynamic Filtering, and Cryptographic Cursors.
+
+Explore the full catalog at [ericksonlopez.dev](https://ericksonlopez.dev).
 
 ---
 
@@ -1052,7 +1082,7 @@ Contributions are welcome! Please follow these steps to build and test locally:
 
 ### Prerequisites
 
-* [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), [.NET 9.0 SDK](https://dotnet.microsoft.com/download/dotnet/9.0), or [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+* [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 * Git
 
 ### Local Development Workflow
@@ -1073,10 +1103,10 @@ dotnet test EricksonLopez.Auditing.slnx -c Release --no-build
 
 # 5. Run mutation testing (Stryker.NET)
 dotnet tool restore
-dotnet stryker -c stryker-config.json
+dotnet stryker --config-file stryker-config.json
 ```
 
-For detailed contributing guidelines, please refer to our [**Contributing Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/CONTRIBUTING.md), [**Code of Conduct**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/CODE_OF_CONDUCT.md), and [**Security Policy**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/SECURITY.md).
+For detailed contributing guidelines, please refer to our [**Contributing Guide**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/CONTRIBUTING.md), [**Code of Conduct**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/CODE_OF_CONDUCT.md), [**Security Policy**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/SECURITY.md), and [**Support Channels**](https://github.com/ericksonlopezf/dotnet-auditing/blob/main/SUPPORT.md).
 
 ---
 

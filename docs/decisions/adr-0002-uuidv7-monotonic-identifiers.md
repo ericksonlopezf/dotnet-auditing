@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0002: Monotonic Time-Ordered Identifiers via RFC 9562 UUIDv7
 
 ## Status
@@ -24,4 +23,4 @@ All audit record IDs are generated via `AuditId.NewId()`, which implements RFC 9
 
 ### Negative / Trade-offs
 * Requires careful bit manipulation to guarantee monotonic ordering under high-frequency sub-millisecond generation.
-* On .NET 8 (where `Guid.CreateVersion7()` is unavailable), the manual fallback implementation uses random bits in `rand_b`, which provides probabilistic but **not guaranteed** monotonic ordering within the same millisecond. The .NET 9+ path delegates to `Guid.CreateVersion7()`, which handles sub-millisecond monotonicity natively.
+* Because BCL `Guid.CreateVersion7()` populates `rand_a` with random bits rather than an intra-millisecond counter, `AuditId.NewId()` on `.NET 10` (`net10.0`) implements RFC 9562 Section 6.2 lock-free 12-bit monotonic `rand_a` sequencing with clock-rollback clamping and zero heap allocations (`stackalloc`), guaranteeing deterministic ordering across tight bursts. Test builders (`EricksonLopez.Auditing.Testing.AuditRecordBuilder`) leverage BCL `Guid.CreateVersion7(DateTimeOffset)` over monotonically advancing millisecond ticks.

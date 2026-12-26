@@ -268,10 +268,11 @@ public sealed class PostgreSqlUnitTests
 
         await store.AppendBatchAsync(records);
 
-        fakeConn.ExecutedCommands.Should().HaveCount(3);
+        fakeConn.ExecutedCommands.Should().HaveCount(2);
         fakeConn.ExecutedCommands[0].CommandText.Should().Contain("set_config('audit.tenant_id'");
         fakeConn.ExecutedCommands[1].CommandText.Should().Contain("INSERT INTO audit.records");
-        fakeConn.ExecutedCommands[2].CommandText.Should().Contain("INSERT INTO audit.records");
+        fakeConn.ExecutedCommands[1].CommandText.Should().Contain("FROM UNNEST(");
+        ((Guid[])fakeConn.ExecutedCommands[1].Parameters["Ids"].Value!).Should().HaveCount(2);
     }
 
     [Fact]
@@ -518,12 +519,17 @@ public sealed class PostgreSqlUnitTests
         result.FirstFailedRecordId.Should().BeNull();
         result.FailureReason.Should().BeNull();
 
-        fakeConn.ExecutedCommands.Should().HaveCount(2);
+        fakeConn.ExecutedCommands.Should().HaveCount(3);
         var rlsCmd = fakeConn.ExecutedCommands[0];
         rlsCmd.CommandText.Should().Contain("set_config('audit.tenant_id'");
         rlsCmd.Parameters["TenantId"].Value.Should().Be(tenant);
 
-        var queryCmd = fakeConn.ExecutedCommands[1];
+        var predecessorCmd = fakeConn.ExecutedCommands[1];
+        predecessorCmd.CommandText.Should().Contain("SELECT integrity_hash");
+        predecessorCmd.Parameters["TenantId"].Value.Should().Be(tenant);
+        predecessorCmd.Parameters["From"].Value.Should().Be(from);
+
+        var queryCmd = fakeConn.ExecutedCommands[2];
         queryCmd.CommandText.Should().Contain("FROM audit.records");
         queryCmd.Parameters["TenantId"].Value.Should().Be(tenant);
         queryCmd.Parameters["From"].Value.Should().Be(from);
@@ -682,7 +688,7 @@ public sealed class PostgreSqlUnitTests
     }
 
     [Fact]
-    public async Task Verifier_VerifyChainAsync_SubchainWithPreviousHash_Succeeds()
+    public async Task Verifier_VerifyChainAsync_SubchainWithMatchingPredecessor_Succeeds_AndMissingGenesisFailsTV05()
     {
         var fakeConn = new FakeDbConnection();
         var verifier = new PostgreSqlAuditIntegrityVerifier(new PostgreSqlAuditStoreOptions { ConnectionFactory = () => fakeConn }, _hmac);
@@ -692,12 +698,86 @@ public sealed class PostgreSqlUnitTests
         var hash = _hmac.ComputeHash(r, "prior-hash-from-older-record");
         var rSub = r with { IntegrityHash = hash, PreviousHash = "prior-hash-from-older-record" };
 
+        // TV-05: Missing predecessor (e.g., genesis record deleted) MUST fail even when count == 1
         fakeConn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(rSub));
+        var missingGenesisResult = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        missingGenesisResult.IsValid.Should().BeFalse();
+        missingGenesisResult.FirstFailedRecordId.Should().Be(rSub.Id);
 
-        var result = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        // Partial window with valid predecessor before 'from' succeeds
+        fakeConn.ScalarResults.Enqueue("prior-hash-from-older-record");
+        fakeConn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(rSub));
+        var validSubwindowResult = await verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        validSubwindowResult.IsValid.Should().BeTrue();
+        validSubwindowResult.VerifiedCount.Should().Be(1);
+    }
 
-        result.IsValid.Should().BeTrue();
-        result.VerifiedCount.Should().Be(1);
+    [Fact]
+    public async Task Extensions_AppliesDecoratorsAndRegistersVerifierAndTransactionalStore()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, TestAuditIntegrityProvider>();
+        services.AddAuditing(c => c.EnableIntegrityChain = true)
+            .UsePostgreSql(o => o.ConnectionFactory = () => new FakeDbConnection());
+
+        var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.Should().BeAssignableTo<ITransactionalAuditStore>();
+        store.GetType().Name.Should().Contain("IntegrityAuditStoreDecorator");
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<PostgreSqlAuditIntegrityVerifier>();
+        sp.GetRequiredService<ITransactionalAuditStore>().Should().BeSameAs(store);
+    }
+
+    [Fact]
+    public async Task Store_And_Verifier_HandleRedactedValues_KeyId_IdempotencyKey_NullBytes_And_InvalidCursor()
+    {
+        var conn = new FakeDbConnection();
+        var options = new PostgreSqlAuditStoreOptions { ConnectionFactory = () => conn };
+        var store = new PostgreSqlAuditStore(options);
+
+        // Invalid non-null continuation token throws ArgumentException
+        var badCursorAct = () => store.QueryAsync(new AuditQuery { TenantId = "t1", ContinuationToken = "bad-token" }).AsTask();
+        await badCursorAct.Should().ThrowAsync<ArgumentException>();
+
+        // From > To throws ArgumentException
+        var badRangeAct = () => store.QueryAsync(new AuditQuery
+        {
+            TenantId = "t1",
+            From = DateTimeOffset.UtcNow,
+            To = DateTimeOffset.UtcNow.AddMinutes(-5)
+        }).AsTask();
+        await badRangeAct.Should().ThrowAsync<ArgumentException>();
+
+        // Null bytes stripped cleanly in ToParameters
+        var rNullByte = AuditRecordBuilder.Create()
+            .WithTenant("t-null")
+            .WithActor(AuditActorType.User, "u1", "Bad\0Name")
+            .WithUserAgent("UA\0Test")
+            .Build();
+        await store.AppendAsync(rNullByte);
+        var insertCmd = conn.ExecutedCommands[^1];
+        insertCmd.Parameters["ActorName"].Value.Should().Be("BadName");
+        insertCmd.Parameters["UserAgent"].Value.Should().Be("UATest");
+        insertCmd.CommandText.Should().NotContain("::inet");
+
+        // Verifier preserves KeyId, IdempotencyKey, and redacted OldValue/NewValue
+        var keyProvider = new TestAuditIntegrityProvider();
+        var hmacWithRotation = new HmacAuditIntegrityService(keyProvider, new HmacSha256AuditHashAlgorithm());
+        var verifier = new PostgreSqlAuditIntegrityVerifier(options, hmacWithRotation);
+
+        var rec = AuditRecordBuilder.Create()
+            .WithTenant("t-rot")
+            .WithIdempotencyKey("idem-1")
+            .AddChange("Email", "ENC:v1:abc", "ENC:v1:def", isRedacted: true)
+            .Build() with
+        { KeyId = "v1" };
+        var hash = hmacWithRotation.ComputeHash(rec, null);
+        var signed = rec with { IntegrityHash = hash, PreviousHash = null };
+
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(signed));
+        var verifyResult = await verifier.VerifyChainAsync("t-rot", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
+        verifyResult.IsValid.Should().BeTrue();
+        verifyResult.VerifiedCount.Should().Be(1);
     }
 
     [Fact]

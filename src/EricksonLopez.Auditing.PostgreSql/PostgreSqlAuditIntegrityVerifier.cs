@@ -2,7 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +21,7 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
     /// <summary>Initializes a new instance of the <see cref="PostgreSqlAuditIntegrityVerifier"/> class.</summary>
     /// <param name="options">The PostgreSQL audit store configuration options.</param>
     /// <param name="hmac">The HMAC integrity service used to evaluate record hashes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="options"/> or <paramref name="hmac"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> or <paramref name="hmac"/> is <see langword="null"/>.</exception>
     public PostgreSqlAuditIntegrityVerifier(
         PostgreSqlAuditStoreOptions options,
         HmacAuditIntegrityService hmac)
@@ -29,7 +31,7 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
     }
 
     /// <inheritdoc/>
-    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is <see langword="null"/> or empty</exception>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is <see langword="null"/> or empty.</exception>
     [SuppressMessage("Security", "S2077:Use a parameterized query instead of string formatting.", Justification = "Schema and table names are configured identifiers that cannot be parameterized in SQL.")]
     public async ValueTask<AuditIntegrityVerificationResult> VerifyChainAsync(
         string tenantId,
@@ -50,6 +52,34 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
             cancellationToken: cancellationToken);
         await connection.ExecuteAsync(rlsCmd).ConfigureAwait(false);
 
+        string? expectedPreviousHash = null;
+        if (from > DateTimeOffset.MinValue)
+        {
+            var predecessorSql = $"""
+                SELECT integrity_hash
+                FROM {_options.Schema}.{_options.Table}
+                WHERE tenant_id = @TenantId
+                  AND occurred_at < @From
+                ORDER BY occurred_at DESC, id DESC
+                LIMIT 1;
+                """;
+            var predecessorCmd = new CommandDefinition(
+                predecessorSql,
+                new { TenantId = tenantId, From = from },
+                transaction: transaction,
+                cancellationToken: cancellationToken);
+            expectedPreviousHash = await connection.ExecuteScalarAsync<string?>(predecessorCmd).ConfigureAwait(false);
+        }
+
+        var extendedProjection = _options.IncludeExtendedSecurityColumns
+            ? ", " + """
+                   execution_plane AS "ExecutionPlane", organization_id AS "OrganizationId", security_classification AS "SecurityClassification",
+                   impersonator_type AS "ImpersonatorType", impersonator_id AS "ImpersonatorId", impersonator_name AS "ImpersonatorName",
+                   impersonation_justification AS "ImpersonationJustification", impersonation_ticket AS "ImpersonationTicket", impersonation_session_id AS "ImpersonationSessionId",
+                   metadata::text AS "MetadataJson", key_id AS "KeyId"
+              """
+            : string.Empty;
+
         var sql = $"""
             SELECT id AS "Id", occurred_at AS "OccurredAt", tenant_id AS "TenantId", source AS "Source",
                    actor_type AS "ActorType", actor_id AS "ActorId", actor_name AS "ActorName",
@@ -57,8 +87,9 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
                    resource_type AS "ResourceType", resource_id AS "ResourceId", aggregate_type AS "AggregateType", aggregate_id AS "AggregateId",
                    outcome AS "Outcome", error_code AS "ErrorCode",
                    correlation_id AS "CorrelationId", causation_id AS "CausationId", request_id AS "RequestId", ip_address::text AS "IpAddress", user_agent AS "UserAgent",
+                   idempotency_key AS "IdempotencyKey",
                    changes::text AS "ChangesJson",
-                   integrity_hash AS "IntegrityHash", previous_hash AS "PreviousHash"
+                   integrity_hash AS "IntegrityHash", previous_hash AS "PreviousHash"{extendedProjection}
             FROM {_options.Schema}.{_options.Table}
             WHERE tenant_id = @TenantId
               AND occurred_at >= @From
@@ -66,25 +97,34 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
             ORDER BY occurred_at ASC, id ASC
             """;
 
-        var queryCmd = new CommandDefinition(sql, new
+        var queryParams = new
         {
             TenantId = tenantId,
             From = from,
             To = until
-        }, transaction: transaction, cancellationToken: cancellationToken);
-
-        var rows = await connection.QueryAsync<IntegrityRow>(queryCmd).ConfigureAwait(false);
-        transaction.Commit();
+        };
 
         int count = 0;
-        string? expectedPreviousHash = null;
 
-        foreach (var row in rows)
+        await foreach (var row in StreamRowsAsync(connection, sql, queryParams, transaction, cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             count++;
 
             var changes = ParseChanges(row.ChangesJson);
+            var metadata = ParseMetadata(row.MetadataJson);
+            AuditImpersonation? impersonation = null;
+            if (!string.IsNullOrWhiteSpace(row.ImpersonatorId) && !string.IsNullOrWhiteSpace(row.ImpersonationJustification))
+            {
+                var impType = row.ImpersonatorType.HasValue ? (AuditActorType)row.ImpersonatorType.Value : AuditActorType.User;
+                impersonation = new AuditImpersonation(
+                    ImpersonatorId: row.ImpersonatorId,
+                    Justification: row.ImpersonationJustification,
+                    TicketReference: row.ImpersonationTicket,
+                    SessionId: row.ImpersonationSessionId,
+                    ImpersonatorType: impType,
+                    ImpersonatorDisplayName: row.ImpersonatorName);
+            }
 
             var record = new AuditRecord
             {
@@ -103,13 +143,22 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
                     CausationId: row.CausationId,
                     RequestId: row.RequestId,
                     IpAddress: row.IpAddress,
-                    UserAgent: row.UserAgent),
+                    UserAgent: row.UserAgent,
+                    IdempotencyKey: row.IdempotencyKey,
+                    Metadata: metadata)
+                {
+                    ExecutionPlane = (AuditExecutionPlane)row.ExecutionPlane,
+                    OrganizationId = row.OrganizationId
+                },
                 IntegrityHash = row.IntegrityHash,
-                PreviousHash = row.PreviousHash
+                PreviousHash = row.PreviousHash,
+                KeyId = row.KeyId,
+                Impersonation = impersonation,
+                SecurityClassification = (AuditSecurityClassification)row.SecurityClassification
             };
 
-            // Check chain continuity: stored previous_hash must match predecessor's hash
-            if (count > 1 && row.PreviousHash != expectedPreviousHash)
+            // Check chain continuity on every record (including count == 1 against predecessor or null genesis)
+            if (!string.Equals(row.PreviousHash, expectedPreviousHash, StringComparison.Ordinal))
             {
                 return new AuditIntegrityVerificationResult(
                     IsValid: false,
@@ -118,7 +167,7 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
                     FailureReason: "Chain break: previous_hash does not match predecessor's integrity_hash.");
             }
 
-            // Verify the record's own hash
+            // Uses record.KeyId via IAuditIntegrityProvider.GetKey when present
             if (!_hmac.Verify(record))
             {
                 return new AuditIntegrityVerificationResult(
@@ -131,7 +180,44 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
             expectedPreviousHash = row.IntegrityHash;
         }
 
+        transaction.Commit();
         return new AuditIntegrityVerificationResult(IsValid: true, VerifiedCount: count);
+    }
+
+    private static async IAsyncEnumerable<IntegrityRow> StreamRowsAsync(
+        IDbConnection connection,
+        string sql,
+        object param,
+        IDbTransaction? transaction,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (connection is DbConnection dbConn)
+        {
+            await foreach (var row in dbConn.QueryUnbufferedAsync<IntegrityRow>(
+                sql,
+                param,
+                transaction: transaction as DbTransaction).WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+            yield break;
+        }
+
+        foreach (var row in connection.Query<IntegrityRow>(
+            new CommandDefinition(sql, param, transaction: transaction, flags: CommandFlags.None, cancellationToken: cancellationToken)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return row;
+        }
+    }
+
+    private static Dictionary<string, string>? ParseMetadata(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+
+        var dict = JsonSerializer.Deserialize(json, AuditJsonContext.Default.DictionaryStringString);
+        return dict is { Count: > 0 } ? dict : null;
     }
 
     private static List<AuditChange>? ParseChanges(string? changesJson)
@@ -147,9 +233,7 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
         for (int i = 0; i < dtos.Count; i++)
         {
             var d = dtos[i];
-            list.Add(d.IsRedacted
-                ? AuditChange.Redacted(d.Field)
-                : new AuditChange(d.Field, d.OldValue, d.NewValue));
+            list.Add(new AuditChange(d.Field, d.OldValue, d.NewValue, d.IsRedacted));
         }
 
         return list;
@@ -202,8 +286,20 @@ public sealed class PostgreSqlAuditIntegrityVerifier : IAuditIntegrityVerifier
         public string? RequestId { get; set; }
         public string? IpAddress { get; set; }
         public string? UserAgent { get; set; }
+        public string? IdempotencyKey { get; set; }
+        public byte ExecutionPlane { get; set; }
+        public string? OrganizationId { get; set; }
+        public byte SecurityClassification { get; set; }
+        public byte? ImpersonatorType { get; set; }
+        public string? ImpersonatorId { get; set; }
+        public string? ImpersonatorName { get; set; }
+        public string? ImpersonationJustification { get; set; }
+        public string? ImpersonationTicket { get; set; }
+        public string? ImpersonationSessionId { get; set; }
+        public string? MetadataJson { get; set; }
         public string? ChangesJson { get; set; }
         public string? IntegrityHash { get; set; }
         public string? PreviousHash { get; set; }
+        public string? KeyId { get; set; }
     }
 }

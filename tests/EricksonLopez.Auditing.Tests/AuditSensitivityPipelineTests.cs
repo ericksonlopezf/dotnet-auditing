@@ -326,7 +326,15 @@ public sealed class AuditSensitivityPipelineTests
         AuditAction.Login.Code,
         AuditAction.Delete.Code,
         AuditAction.GrantPermission.Code,
-        AuditAction.RevokePermission.Code
+        AuditAction.RevokePermission.Code,
+        AuditAction.ImpersonationStarted.Code,
+        AuditAction.ImpersonationEnded.Code,
+        AuditAction.BreakGlassActivated.Code,
+        AuditAction.GenesisBootstrap.Code,
+        AuditAction.MfaDisabled.Code,
+        AuditAction.AccountLockedOut.Code,
+        AuditAction.SecretRotated.Code,
+        AuditAction.TokenRevoked.Code
     ];
 
     private static readonly string[] _expectedGlobalDenylist =
@@ -344,10 +352,24 @@ public sealed class AuditSensitivityPipelineTests
         "PrivateKey",
         "Certificate",
         "CreditCardNumber",
+        "CardNumber",
         "Cvv",
         "Ssn",
         "Pin",
-        "SecurityAnswer"
+        "SecurityAnswer",
+        "TotpSecret",
+        "TotpCode",
+        "OtpAuthUri",
+        "ManualEntryKey",
+        "BackupCode",
+        "BackupCodes",
+        "RecoveryCode",
+        "RecoveryCodes",
+        "AuthorizationHeader",
+        "ConnectionString",
+        "SigningKey",
+        "HmacKey",
+        "EncryptionKey"
     ];
 
     [Fact]

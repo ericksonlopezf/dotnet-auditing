@@ -38,6 +38,13 @@ internal sealed class AuditBuilder : IAuditBuilder
         return this;
     }
 
+    public IAuditBuilder AddEnricher<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TEnricher>()
+        where TEnricher : class, IAuditEnricher
+    {
+        Services.AddSingleton<IAuditEnricher, TEnricher>();
+        return this;
+    }
+
     private AuditConfiguration GetOrThrowConfig()
     {
         for (int i = Services.Count - 1; i >= 0; i--)

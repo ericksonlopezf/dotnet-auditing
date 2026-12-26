@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Architecture Decision Records (ADRs)
 
 This directory documents the significant architectural decisions made in the `EricksonLopez.Auditing` ecosystem following the standard ADR format.

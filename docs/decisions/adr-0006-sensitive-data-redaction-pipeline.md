@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0006: Global Sensitive Data Protection & Redaction Pipeline
 
 ## Status

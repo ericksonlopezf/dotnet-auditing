@@ -2,31 +2,39 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using MongoDB.Driver;
+using Azure;
+using Azure.Security.KeyVault.Secrets;
 using EricksonLopez.Auditing;
+using EricksonLopez.Auditing.AzureKeyVault;
 using EricksonLopez.Auditing.Dapper;
 using EricksonLopez.Auditing.EntityFrameworkCore;
 using EricksonLopez.Auditing.MongoDb;
 using EricksonLopez.Auditing.MySql;
 using EricksonLopez.Auditing.OpenTelemetry;
 using EricksonLopez.Auditing.Oracle;
+using EricksonLopez.Auditing.Outbox;
 using EricksonLopez.Auditing.PostgreSql;
+using EricksonLopez.Auditing.Sqlite;
 using EricksonLopez.Auditing.SqlServer;
 using EricksonLopez.Auditing.Testing;
+using EricksonLopez.Auditing.Threading;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 11: Comprehensive Public API Coverage Verification Showcase.
-/// Exhaustively demonstrates and validates all public methods and ecosystem integration extensions,
-/// guaranteeing 100% executable showcase coverage for EricksonLopez.Auditing.
-/// </summary>
-public static class Level11_ComprehensiveApiCoverage
+public sealed class Level11_ComprehensiveApiCoverage : ILevel
 {
+    public int LevelNumber => 11;
+    public string Title => "Comprehensive Public API Coverage Gate (100% AST & Semantic Verification)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     [SuppressMessage("Trimming", "IL2026:RequiresUnreferencedCode", Justification = "EF Core in-memory model validation in showcase.")]
     public static async Task RunAsync()
     {
@@ -56,7 +64,8 @@ public static class Level11_ComprehensiveApiCoverage
         {
             var timeProvider = new AmbientAuditTimeProvider();
             var currentTime = timeProvider.GetUtcNow();
-            Console.WriteLine($"✓ AmbientAuditTimeProvider.GetUtcNow (Scoped): {currentTime:O} (Expected frozen: {frozenTime:O})");
+            bool hasAmbient = AmbientAuditTimeProvider.TryGetAmbientTime(out var resolvedAmbient);
+            Console.WriteLine($"✓ AmbientAuditTimeProvider.GetUtcNow / TryGetAmbientTime ({hasAmbient}): {currentTime:O} == {resolvedAmbient:O}");
         }
 
         // 4. Audit Record Builder Fluent API (WithChanges & WithIntegrityHash)
@@ -76,6 +85,7 @@ public static class Level11_ComprehensiveApiCoverage
             .WithOutcome(AuditOutcome.Success)
             .WithTenant("tenant-corp-latam")
             .WithSource("CreditApprovalService")
+            .WithIdempotencyKey("idem-credit-approval-9988")
             .WithChanges(changesList)
             .WithIntegrityHash("sha256-hmac-integrity-hash-sample-1234567890")
             .Build();
@@ -128,9 +138,21 @@ public static class Level11_ComprehensiveApiCoverage
                     request_id TEXT,
                     ip_address TEXT,
                     user_agent TEXT,
+                    idempotency_key TEXT,
+                    execution_plane INTEGER NOT NULL DEFAULT 0,
+                    organization_id TEXT,
+                    security_classification INTEGER NOT NULL DEFAULT 0,
+                    impersonator_type INTEGER,
+                    impersonator_id TEXT,
+                    impersonator_name TEXT,
+                    impersonation_justification TEXT,
+                    impersonation_ticket TEXT,
+                    impersonation_session_id TEXT,
+                    metadata_json TEXT,
                     changes_json TEXT,
                     integrity_hash TEXT,
-                    previous_hash TEXT
+                    previous_hash TEXT,
+                    key_id TEXT
                 );
                 """;
             setupCmd.ExecuteNonQuery();
@@ -212,11 +234,35 @@ public static class Level11_ComprehensiveApiCoverage
         mongoServices.AddMongoDbAuditStore(_ => (IMongoDatabase)null!, options =>
         {
             options.CollectionName = "audit_records_mongodb";
+            options.DatabaseName = "auditing_showcase";
+            options.AutoCreateIndexes = true;
+            options.UseTransactionsForBatches = true;
+            options.MaxDocumentBytes = 16 * 1024 * 1024;
         });
-        Console.WriteLine("✓ AddMongoDbAuditStore DI registration verified.");
+        mongoServices.AddAuditing().UseMongoDb(_ => (IMongoDatabase)null!, opts => opts.CollectionName = "audit_records_mongodb_builder");
+        var mongoDbProvider = new MongoAuditDatabaseProvider(_ => (IMongoDatabase)null!);
+        _ = mongoDbProvider.GetDatabase(mongoServices.BuildServiceProvider());
+        Console.WriteLine("✓ AddMongoDbAuditStore, UseMongoDb & MongoAuditDatabaseProvider.GetDatabase verified.");
 
-        // 10. Pipeline Extensions (EnableBuffering & AddOpenTelemetryInstrumentation)
-        Console.WriteLine("\n── 10. Pipeline & Observability Extensions (EnableBuffering & AddOpenTelemetryInstrumentation) ──");
+        var efBuilderServices = new ServiceCollection();
+        efBuilderServices.AddAuditing().UseEntityFrameworkCore(b => b.UseInMemoryDatabase("ShowcaseEfCoreBuilderDb"));
+        Console.WriteLine("✓ UseEntityFrameworkCore DI registration verified.");
+
+        var dapperAnsiOpts = new DapperAuditStoreOptions
+        {
+            ConnectionFactory = () => null!,
+            Dialect = DapperSqlDialect.AnsiFetchFirst,
+            IncludeExtendedSecurityColumns = true,
+            Table = "audit_records_ansi"
+        };
+        var mysqlOpts = new MySqlAuditStoreOptions { ConnectionFactory = () => null!, IncludeExtendedSecurityColumns = true, Table = "audit_records" };
+        var oracleOpts = new OracleAuditStoreOptions { ConnectionFactory = () => null!, Schema = "AUDIT_USER", Table = "AUDIT_RECORDS", IncludeExtendedSecurityColumns = true };
+        var sqlServerOpts = new SqlServerAuditStoreOptions { ConnectionFactory = () => null!, Schema = "audit", Table = "audit_records", IncludeExtendedSecurityColumns = true };
+        var sqliteOpts = new SqliteAuditStoreOptions { ConnectionFactory = () => null!, Table = "audit_records", IncludeExtendedSecurityColumns = true };
+        Console.WriteLine($"✓ Extended options verified (Dapper Dialect={dapperAnsiOpts.Dialect}, MySQL={mysqlOpts.Table}, Oracle={oracleOpts.Schema}.{oracleOpts.Table}, SqlServer={sqlServerOpts.Schema}, Sqlite={sqliteOpts.Table}).");
+
+        // 10. Pipeline Extensions (EnableBuffering, ApplyDecorators & AddOpenTelemetryInstrumentation)
+        Console.WriteLine("\n── 10. Pipeline & Observability Extensions (EnableBuffering, ApplyDecorators & AddOpenTelemetryInstrumentation) ──");
 
         var pipelineServices = new ServiceCollection();
         pipelineServices.AddAuditing()
@@ -225,8 +271,12 @@ public static class Level11_ComprehensiveApiCoverage
                 options.Capacity = 250;
                 options.FlushInterval = TimeSpan.FromSeconds(5);
             })
-            .AddOpenTelemetryInstrumentation();
-        Console.WriteLine("✓ EnableBuffering & AddOpenTelemetryInstrumentation verified on IAuditBuilder.");
+            .EnableSecurityAlerts()
+            .AddSecurityAlertSink<InMemoryAuditSecurityAlertSink>()
+            .ApplyDecorators()
+            .AddOpenTelemetryInstrumentation()
+            .AddOpenTelemetryInstrumentation(otelOpts => otelOpts.IncludeTenantIdInMetrics = true);
+        Console.WriteLine("✓ EnableBuffering, EnableSecurityAlerts, AddSecurityAlertSink, ApplyDecorators & AddOpenTelemetryInstrumentation verified on IAuditBuilder.");
 
         // 11. TenantId Value Object & Implicit Conversions
         Console.WriteLine("\n── 11. TenantId Value Object Verification (TenantId) ──");
@@ -252,22 +302,58 @@ public static class Level11_ComprehensiveApiCoverage
         };
         Console.WriteLine($"✓ AuditFieldSensitivity options: {string.Join(", ", sensitivities)}");
 
-        // 14. Transactional Outbox Direct Store Verification
-        Console.WriteLine("\n── 14. Transactional Outbox Batch Verification (OutboxAuditStore) ──");
+        // 14. Transactional Outbox Direct Store, Background Processor & Extensions Verification
+        Console.WriteLine("\n── 14. Transactional Outbox Store, Message Store & Background Processor (OutboxAuditStore / OutboxBackgroundProcessor) ──");
+        var outboxServices = new ServiceCollection();
+        outboxServices.AddAuditing().UseOutbox();
+        Console.WriteLine("✓ OutboxAuditExtensions.UseOutbox DI registration verified.");
+
         var l11OutboxMessages = new List<(string EventType, string Payload)>();
         var l11OutboxService = new Level11OutboxService(l11OutboxMessages);
-        var l11OutboxStore = new EricksonLopez.Auditing.Outbox.OutboxAuditStore(l11OutboxService);
+        var l11OutboxStore = new OutboxAuditStore(l11OutboxService, memoryStore);
         await l11OutboxStore.AppendBatchAsync(new[] { customRecord, customRecord });
-        Console.WriteLine($"✓ OutboxAuditStore.AppendBatchAsync verified ({l11OutboxMessages.Count} messages enqueued).");
+        var latestOutboxHash = await l11OutboxStore.GetLatestIntegrityHashAsync("tenant-corp-latam");
+        l11OutboxStore.InvalidateTenantChainHead("tenant-corp-latam");
+        var latestMemHash = await memoryStore.GetLatestIntegrityHashAsync("tenant-corp-latam");
+        Console.WriteLine($"✓ OutboxAuditStore.AppendBatchAsync, GetLatestIntegrityHashAsync & InvalidateTenantChainHead verified (Hash='{latestOutboxHash}', MemHash='{latestMemHash ?? "none"}').");
+
+        var inMemoryOutboxStore = new InMemoryOutboxMessageStore();
+        await inMemoryOutboxStore.AppendMessageAsync("AuditRecordCreated", "{}");
+        var pendingOutbox = await inMemoryOutboxStore.FetchPendingAsync(10);
+        if (pendingOutbox.Count > 0)
+        {
+            await inMemoryOutboxStore.MarkFailedAsync(pendingOutbox[0].Id, "Simulated transient broker timeout");
+            await inMemoryOutboxStore.MarkProcessedAsync(pendingOutbox[0].Id);
+        }
+        Console.WriteLine($"✓ InMemoryOutboxMessageStore (AppendMessageAsync, FetchPendingAsync, MarkFailedAsync, MarkProcessedAsync) verified (ProcessedCount={inMemoryOutboxStore.ProcessedCount}).");
+
+        await using (var outboxProcessor = new OutboxBackgroundProcessor(
+            inMemoryOutboxStore,
+            memoryStore,
+            batchSize: 10,
+            pollInterval: TimeSpan.FromMilliseconds(50)))
+        {
+            var processedBatchCount = await outboxProcessor.ProcessPendingBatchAsync();
+            outboxProcessor.Start();
+            await outboxProcessor.StopAsync();
+            Console.WriteLine($"✓ OutboxBackgroundProcessor (ProcessPendingBatchAsync={processedBatchCount}, Start, StopAsync) verified.");
+        }
 
         // 15. OpenTelemetry Decorators Direct Invocation
         Console.WriteLine("\n── 15. OpenTelemetry Decorators Verification ──");
+        var otelOptions = new AuditingOpenTelemetryOptions
+        {
+            IncludeTenantIdInMetrics = true
+        };
         var otelDecoratedStore = new OpenTelemetryAuditStoreDecorator(memoryStore);
+        var otelConfiguredStore = new OpenTelemetryAuditStoreDecorator(memoryStore, otelOptions);
         await otelDecoratedStore.AppendAsync(customRecord);
-        Console.WriteLine($"✓ OpenTelemetryAuditStoreDecorator.AppendAsync verified.");
+        await otelConfiguredStore.AppendAsync(customRecord);
+        Console.WriteLine($"✓ OpenTelemetryAuditStoreDecorator.AppendAsync verified (IncludeTenantIdInMetrics={otelOptions.IncludeTenantIdInMetrics}).");
 
         var otelDecoratedVerifier = new OpenTelemetryAuditIntegrityVerifierDecorator(
-            new TestAuditIntegrityVerifier());
+            new TestAuditIntegrityVerifier(),
+            otelOptions);
         var otelVerifyResult = await otelDecoratedVerifier.VerifyChainAsync("tenant-corp-latam", DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow);
         Console.WriteLine($"✓ OpenTelemetryAuditIntegrityVerifierDecorator.VerifyChainAsync verified (IsValid={otelVerifyResult.IsValid}).");
 
@@ -277,6 +363,190 @@ public static class Level11_ComprehensiveApiCoverage
         Span<byte> hashOutput = stackalloc byte[hashAlgo.HashLengthInBytes];
         var bytesWritten = hashAlgo.ComputeHash(new byte[] { 1, 2, 3 }, new byte[32], hashOutput);
         Console.WriteLine($"✓ IAuditHashAlgorithm: AlgorithmId='{hashAlgo.AlgorithmId}', Length={hashAlgo.HashLengthInBytes} bytes, BytesWritten={bytesWritten}");
+
+        // 17. Field-Level AES-256-GCM Encryption & GDPR Crypto-Shredding
+        Console.WriteLine("\n── 17. Field-Level AES-256-GCM Encryption & GDPR Crypto-Shredding (AesGcmAuditFieldEncryptor & InMemoryCryptoKeyProvider) ──");
+        var inMemoryCryptoKeys = new InMemoryCryptoKeyProvider();
+        var fieldEncryptor = new AesGcmAuditFieldEncryptor(inMemoryCryptoKeys);
+        const string piiSubjectId = "subject-gdpr-l11";
+        var encryptedField = await fieldEncryptor.EncryptAsync("SSN-999-00-1234", piiSubjectId);
+        var decryptedField = await fieldEncryptor.DecryptAsync(encryptedField, piiSubjectId);
+        bool isShreddedBefore = inMemoryCryptoKeys.IsKeyShredded(piiSubjectId);
+        await inMemoryCryptoKeys.ShredKeyAsync(piiSubjectId);
+        bool isShreddedAfter = inMemoryCryptoKeys.IsKeyShredded(piiSubjectId);
+        var shreddedFieldOutput = await fieldEncryptor.DecryptAsync(encryptedField, piiSubjectId);
+        Console.WriteLine($"✓ AesGcmAuditFieldEncryptor (EncryptAsync, DecryptAsync='{decryptedField}') & InMemoryCryptoKeyProvider.IsKeyShredded ({isShreddedBefore} → {isShreddedAfter}, PostShred='{shreddedFieldOutput}') verified.");
+
+        // 18. Dead-Letter Queue Batch Encryption & Decryption (BufferedAuditStoreDecorator)
+        Console.WriteLine("\n── 18. Dead-Letter Queue Batch Encryption (BufferedAuditStoreDecorator.EncryptDeadLetterBatch / DecryptDeadLetterBatch) ──");
+        byte[] dlqAesKey = new byte[32];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(dlqAesKey);
+        byte[] encryptedDlqPayload = BufferedAuditStoreDecorator.EncryptDeadLetterBatch(new[] { customRecord }, dlqAesKey);
+        List<AuditRecord> decryptedDlqRecords = BufferedAuditStoreDecorator.DecryptDeadLetterBatch(encryptedDlqPayload, dlqAesKey);
+        Console.WriteLine($"✓ BufferedAuditStoreDecorator (EncryptDeadLetterBatch={encryptedDlqPayload.Length}B, DecryptDeadLetterBatch={decryptedDlqRecords.Count} record) verified.");
+
+        // 19. Keyed Mutual Exclusion Synchronization (KeyedSemaphoreSlim)
+        Console.WriteLine("\n── 19. Keyed Mutual Exclusion Synchronization (KeyedSemaphoreSlim.LockAsync) ──");
+        using (var keyedSemaphore = new KeyedSemaphoreSlim())
+        {
+            using (await keyedSemaphore.LockAsync("tenant-corp-latam"))
+            {
+                Console.WriteLine($"✓ KeyedSemaphoreSlim.LockAsync acquired (ActiveLockCount={keyedSemaphore.ActiveLockCount}).");
+            }
+        }
+
+        // 20. Azure Key Vault Async Integrity & Crypto Providers (PreloadKeyAsync, GetCurrentKeyAsync, GetKeyAsync, GetCurrentKeyId, GetKey, InvalidateCache)
+        Console.WriteLine("\n── 20. Azure Key Vault Integrity & Crypto Providers ──");
+        var akvProvider = new AzureKeyVaultIntegrityProvider(new ShowcaseSecretClient());
+        await akvProvider.PreloadKeyAsync("tenant-corp-latam");
+        var akvKey = await akvProvider.GetCurrentKeyAsync("tenant-corp-latam");
+        var akvVersionedKey = await akvProvider.GetKeyAsync("tenant-corp-latam", keyId: "v1");
+        string? akvKeyId = akvProvider.GetCurrentKeyId("tenant-corp-latam");
+        var akvSyncKey = akvProvider.GetKey("tenant-corp-latam", akvKeyId);
+        akvProvider.InvalidateCache("tenant-corp-latam");
+        Console.WriteLine($"✓ AzureKeyVaultIntegrityProvider (PreloadKeyAsync, GetCurrentKeyAsync={akvKey.Length}B, GetKeyAsync={akvVersionedKey.Length}B, GetCurrentKeyId='{akvKeyId}', GetKey={akvSyncKey.Length}B, InvalidateCache) verified.");
+
+        using var akvCrypto = new AzureKeyVaultCryptoKeyProvider(new ShowcaseSecretClient());
+        byte[] akvDek = await akvCrypto.GetEncryptionKeyAsync(new TenantId("tenant-corp-latam"), "subj-akv-1");
+        await akvCrypto.ShredKeyAsync(new TenantId("tenant-corp-latam"), "subj-akv-1");
+        Console.WriteLine($"✓ AzureKeyVaultCryptoKeyProvider (GetEncryptionKeyAsync={akvDek.Length}B, ShredKeyAsync) verified.");
+
+        // 21. Extended Core Primitives: Comparer, Keyed Hash, Wire Codes, Merkle Tree & AES-GCM AAD
+        Console.WriteLine("\n── 21. Extended Core Primitives (AuditFieldComparer, MerkleTree, ExecutionPlane, KeyedHash, AAD) ──");
+        bool diff = AuditFieldComparer.AreDifferent("alpha", "beta");
+        bool same = AuditFieldComparer.AreDifferent("alpha", "alpha");
+        bool sensitiveField = pipeline.IsSensitiveFieldName("ClientSecret");
+        string keyedDigest = AuditSensitivityPipeline.HashValueKeyed("pii@example.com", RandomNumberGenerator.GetBytes(32));
+        string scopedSubject = AesGcmAuditFieldEncryptor.FormatScopedSubjectId("tenant-corp-latam", "subj-42");
+        string aadCipher = await fieldEncryptor.EncryptAsync("ConfidentialValue", "tenant-corp-latam", "subj-42", customRecord.Id, "TaxId");
+        string aadPlain = await fieldEncryptor.DecryptAsync(aadCipher, "tenant-corp-latam", "subj-42", customRecord.Id, "TaxId");
+        string wireCode = AuditExecutionPlane.Control.ToWireCode();
+        bool wireParsed = AuditExecutionPlaneExtensions.TryParseWireCode(wireCode, out var parsedPlane);
+        var merkleHashes = new[] { new string('a', 64), new string('b', 64), new string('c', 64) };
+        string? merkleRoot = AuditMerkleTree.ComputeRoot(merkleHashes);
+        bool merkleValid = AuditMerkleTree.VerifyRoot(merkleHashes, merkleRoot);
+        Console.WriteLine($"✓ Comparer(diff={diff}, same={same}), IsSensitive={sensitiveField}, KeyedHash={keyedDigest.Length}ch, Scoped='{scopedSubject}', AadRoundTrip='{aadPlain}', Plane={wireCode}/{wireParsed}/{parsedPlane}, Merkle={merkleValid}.");
+
+        // 22. EntityAuditStamper (CaptureStamp & All Insert/Update/Delete Overloads)
+        Console.WriteLine("\n── 22. EntityAuditStamper (CaptureStamp & Typed/Untyped/Callback Overloads) ──");
+        var stamper = new EntityAuditStamper(SystemAuditActorProvider.Instance, TimeProvider.System);
+        var stamp = stamper.CaptureStamp();
+        var stringEntity = new ShowcaseStringAuditableEntity();
+        stamper.AuditEntityForInsert(stringEntity);
+        stamper.AuditEntityForUpdate(stringEntity);
+        stamper.AuditEntityForDelete(stringEntity);
+        var guidEntity = new ShowcaseGuidAuditableEntity();
+        stamper.AuditEntityForInsert(guidEntity, _ => Guid.Empty);
+        stamper.AuditEntityForUpdate(guidEntity, _ => Guid.Empty);
+        stamper.AuditEntityForDelete(guidEntity, _ => Guid.Empty);
+        var pocoEntity = new ShowcasePocoEntity();
+        stamper.AuditEntityForInsert(pocoEntity, s => s, (e, a, t) => e.LastStamped = $"{a}@{t:O}");
+        stamper.AuditEntityForUpdate(pocoEntity, s => s, (e, a, t) => e.LastStamped = $"{a}@{t:O}");
+        stamper.AuditEntityForDelete(pocoEntity, s => s, (e, a, t) => e.LastStamped = $"{a}@{t:O}");
+        Console.WriteLine($"✓ EntityAuditStamper (CaptureStamp={stamp.EffectiveOperatorId}, all 9 Insert/Update/Delete overloads) verified.");
+
+        // 23. Security Alerts, Plane/Impersonator Store Queries & Extended Builders
+        Console.WriteLine("\n── 23. SecurityAlertAuditStoreDecorator, SensitivityAuditStoreDecorator & Extended Builders ──");
+        var alertSink = new InMemoryAuditSecurityAlertSink();
+        var alertMemoryStore = new InMemoryAuditStore();
+        await using var sensitivityDecorator = new SensitivityAuditStoreDecorator(alertMemoryStore, pipeline);
+        await using var alertDecorator = new SecurityAlertAuditStoreDecorator(sensitivityDecorator, new[] { alertSink });
+
+        var genesisRecord = AuditRecordBuilder.Create()
+            .WithTimeProvider(TimeProvider.System)
+            .WithAction("BootstrapSeed")
+            .WithActor(AuditActor.System)
+            .WithResource(new AuditResource("TenantRoot", "root-1"))
+            .WithTenant("tenant-sec-l11")
+            .WithSource("SecurityBootstrap")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-hq")
+            .WithSecurityClassification(AuditSecurityClassification.Genesis)
+            .AsGenesisActivity(AuditExecutionPlane.Bootstrap)
+            .WithMetadata("Ticket", "SEC-001")
+            .WithMetadata(new Dictionary<string, string> { ["Region"] = "us-east" })
+            .Build();
+
+        var breakGlassRecord = AuditRecordBuilder.Create()
+            .WithAction(AuditAction.BreakGlassActivated)
+            .WithActor(AuditActorType.User, "usr-breakglass-1")
+            .WithResource("Vault", "vault-prod")
+            .WithTenant("tenant-sec-l11")
+            .WithSource("EmergencyAccess")
+            .AsBreakGlassActivity(AuditExecutionPlane.Control)
+            .Build();
+
+        var impersonatedRecord = AuditRecordBuilder.Create()
+            .WithAction(AuditAction.Read)
+            .WithActor(AuditActorType.User, "usr-customer-1")
+            .WithResource("BillingAccount", "acct-101")
+            .WithTenant("tenant-sec-l11")
+            .WithSource("SupportConsole")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithSupportImpersonation("sec-lead-1", "INC-777", "Customer ticket triage", "sess-bg-1", "Security Lead")
+            .WithImpersonation(AuditImpersonation.ForSupportSession("sec-lead-1", "INC-777", "Customer ticket triage"))
+            .Build();
+
+        bool canBuildAlert = alertDecorator.TryBuildAlert(breakGlassRecord, out var builtAlert);
+        if (canBuildAlert && builtAlert is not null)
+        {
+            await alertSink.EmitAlertAsync(builtAlert);
+        }
+        await alertDecorator.AppendAsync(genesisRecord);
+        await alertDecorator.AppendAsync(breakGlassRecord);
+        await alertDecorator.AppendAsync(impersonatedRecord);
+
+        var genesisAlerts = alertSink.ForCode(SecurityAlertAuditStoreDecorator.GenesisAlertCode);
+        var criticalAlerts = alertSink.ForSeverity(AuditSecuritySeverity.Critical);
+        var planeRecords = alertMemoryStore.ForPlane(AuditExecutionPlane.Control);
+        var impRecords = alertMemoryStore.ForImpersonator("sec-lead-1");
+        var descQuery = await alertMemoryStore.QueryAsync(new AuditQuery
+        {
+            TenantId = "tenant-sec-l11",
+            SortDirection = AuditSortDirection.Descending,
+            IncludeTotalCount = true
+        });
+        Console.WriteLine($"✓ Alerts(Genesis={genesisAlerts.Count}, Critical={criticalAlerts.Count}), Store(Plane={planeRecords.Count}, Impersonator={impRecords.Count}, DescTotal={descQuery.TotalCount}).");
+
+        // Testing AuditRecordBuilder extended v3.x methods
+        var testingExtendedRecord = EricksonLopez.Auditing.Testing.AuditRecordBuilder.Create()
+            .WithAction(AuditAction.Create)
+            .WithAction("CustomTestAction")
+            .WithActor(AuditActor.System)
+            .WithResource(new AuditResource("Doc", "doc-test-1"))
+            .WithTenant("tenant-test-ext")
+            .WithExecutionPlane(AuditExecutionPlane.Service)
+            .WithOrganizationId("org-test")
+            .WithSecurityClassification(AuditSecurityClassification.SecuritySensitive)
+            .WithImpersonation(AuditImpersonation.ForSupportSession("imp-1", "TKT-1", "Testing"))
+            .WithMetadata("Env", "Showcase")
+            .Build();
+        Console.WriteLine($"✓ Testing.AuditRecordBuilder extended methods verified (Action={testingExtendedRecord.Action.Code}).");
+
+        // 24. Semantic Constructor & Overload Completeness Check
+        Console.WriteLine("\n── 24. Semantic Constructor & Overload Completeness ──");
+        var v3Logger = new AuditLogger<Level11_ComprehensiveApiCoverage>(
+            alertMemoryStore,
+            SystemAuditActorProvider.Instance,
+            contextProvider: null,
+            enrichers: Array.Empty<IAuditEnricher>(),
+            timeProvider: TimeProvider.System);
+        await v3Logger.LogAsync(AuditAction.MfaVerified, new AuditResource("MfaDevice", "mfa-1"), AuditOutcome.Success);
+
+        var v3Pipeline = new AuditSensitivityPipeline(new AuditConfiguration(), inMemoryCryptoKeys, fieldEncryptor);
+        await using var v3Buffered = new BufferedAuditStoreDecorator(alertMemoryStore, new BufferedAuditStoreOptions(), logger: null, v3Pipeline);
+        var hmacTest = new HmacAuditIntegrityService(new TestAuditIntegrityProvider(), new HmacSha256AuditHashAlgorithm());
+        await using var v3Integrity = new IntegrityAuditStoreDecorator(alertMemoryStore, hmacTest, keyedLocks: null, v3Pipeline);
+        var legacyContext = new AuditContext("tenant-compat", "LegacyCaller", "corr", "caus", "req", "127.0.0.1", "Agent", "idem");
+        var fullContext = new AuditContext("tenant-compat", "ModernCaller", "corr", "caus", "req", "127.0.0.1", "Agent", "idem", new Dictionary<string, string> { ["k"] = "v" });
+        _ = new PostgreSqlAuditStore(new PostgreSqlAuditStoreOptions { ConnectionFactory = () => null! }, v3Pipeline, TimeProvider.System);
+        _ = new PostgreSqlAuditIntegrityVerifier(new PostgreSqlAuditStoreOptions { ConnectionFactory = () => null! }, hmacTest);
+        _ = new SqlServerAuditIntegrityVerifier(sqlServerOpts, hmacTest);
+        _ = new MySqlAuditIntegrityVerifier(mysqlOpts, hmacTest);
+        _ = new OracleAuditIntegrityVerifier(oracleOpts, hmacTest);
+        _ = new DapperAuditIntegrityVerifier(dapperAnsiOpts, hmacTest);
+        _ = new SystemTimeProviderAuditAdapter(TimeProvider.System).GetUtcNow();
+        Console.WriteLine($"✓ Semantic overloads & constructors verified (LegacyTenant={legacyContext.TenantId}, FullMeta={fullContext.Metadata?.Count}, Logger={v3Logger.GetType().Name}, Buffered={v3Buffered.DroppedRecordCount}, Integrity={v3Integrity.GetType().Name}).");
 
         Console.ForegroundColor = ConsoleColor.Green;
         Console.WriteLine("\n================================================================================");
@@ -314,6 +584,49 @@ public static class Level11_ComprehensiveApiCoverage
         public ValueTask<AuditIntegrityVerificationResult> VerifyChainAsync(string tenantId, DateTimeOffset from, DateTimeOffset until, System.Threading.CancellationToken cancellationToken = default)
         {
             return ValueTask.FromResult(new AuditIntegrityVerificationResult(true, 1));
+        }
+    }
+
+    private sealed class ShowcaseStringAuditableEntity : IAuditableTarget
+    {
+        public string? CreatedBy { get; private set; }
+        public DateTimeOffset CreatedAt { get; private set; }
+        public void MarkCreated(string actorId, DateTimeOffset timestamp) { CreatedBy = actorId; CreatedAt = timestamp; }
+        public void MarkUpdated(string actorId, DateTimeOffset timestamp) { CreatedBy = actorId; CreatedAt = timestamp; }
+        public void MarkDeleted(string actorId, DateTimeOffset timestamp) { CreatedBy = actorId; CreatedAt = timestamp; }
+    }
+
+    private sealed class ShowcaseGuidAuditableEntity : IAuditableTarget<Guid>
+    {
+        public Guid LastActor { get; private set; }
+        public void MarkCreated(Guid actorId, DateTimeOffset timestamp) => LastActor = actorId;
+        public void MarkUpdated(Guid actorId, DateTimeOffset timestamp) => LastActor = actorId;
+        public void MarkDeleted(Guid actorId, DateTimeOffset timestamp) => LastActor = actorId;
+    }
+
+    private sealed class ShowcasePocoEntity
+    {
+        public string? LastStamped { get; set; }
+    }
+
+    private sealed class ShowcaseSecretClient : SecretClient
+    {
+        public override Task<Response<KeyVaultSecret>> GetSecretAsync(string name, string? version = null, CancellationToken cancellationToken = default)
+        {
+            var base64Key = Convert.ToBase64String(new byte[32]);
+            var secret = new KeyVaultSecret(name, base64Key);
+            return Task.FromResult(Response.FromValue(secret, null!));
+        }
+
+        public override Task<Response<KeyVaultSecret>> SetSecretAsync(string name, string value, CancellationToken cancellationToken = default)
+        {
+            var secret = new KeyVaultSecret(name, value);
+            return Task.FromResult(Response.FromValue(secret, null!));
+        }
+
+        public override Task<DeleteSecretOperation> StartDeleteSecretAsync(string name, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult<DeleteSecretOperation>(null!);
         }
     }
 }

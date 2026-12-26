@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0003: Database-Level Multi-Tenant Isolation (RLS / Session Context / VPD)
 
 ## Status
@@ -14,7 +13,7 @@ In multi-tenant SaaS applications, application-level `WHERE tenant_id = @TenantI
 ## Decision
 
 Every `AuditRecord` requires a valid `TenantId` in `AuditContext` (or the reserved platform constant `AuditContext.SystemTenantId = "system"`). Storage adapters automatically execute database-native session configuration before running queries or batch inserts:
-* **PostgreSQL:** `SELECT set_config('audit.tenant_id', @TenantId, false)` + `FORCE ROW LEVEL SECURITY`.
+* **PostgreSQL:** `SELECT set_config('audit.tenant_id', @TenantId, true)` (transaction-scoped via `is_local = true` inside an explicit transaction) + `FORCE ROW LEVEL SECURITY`.
 * **SQL Server:** `sp_set_session_context @key=N'TenantId', @value=@TenantId` + Security Policy.
 * **Oracle:** `DBMS_SESSION.SET_IDENTIFIER(@TenantId)` + Virtual Private Database (VPD) policy.
 * **MySQL:** `SET @audit_tenant_id = @TenantId`.

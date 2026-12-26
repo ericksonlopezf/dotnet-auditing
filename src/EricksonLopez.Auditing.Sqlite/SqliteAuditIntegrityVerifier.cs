@@ -2,8 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
@@ -19,7 +21,7 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
     /// <summary>Initializes a new instance of the <see cref="SqliteAuditIntegrityVerifier"/> class.</summary>
     /// <param name="options">The SQLite audit store configuration options.</param>
     /// <param name="hmac">The HMAC integrity service used to evaluate record hashes.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="options"/> or <paramref name="hmac"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> or <paramref name="hmac"/> is <see langword="null"/>.</exception>
     public SqliteAuditIntegrityVerifier(
         SqliteAuditStoreOptions options,
         HmacAuditIntegrityService hmac)
@@ -29,7 +31,7 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
     }
 
     /// <inheritdoc/>
-    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is <see langword="null"/> or empty</exception>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is <see langword="null"/> or empty.</exception>
     [SuppressMessage("Security", "S2077:Use a parameterized query instead of string formatting.", Justification = "Table name is a configured identifier that cannot be parameterized in SQL.")]
     public async ValueTask<AuditIntegrityVerificationResult> VerifyChainAsync(
         string tenantId,
@@ -40,6 +42,38 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
         ArgumentException.ThrowIfNullOrEmpty(tenantId);
 
         using var connection = _options.ConnectionFactory();
+        await OpenConnectionAsync(connection, cancellationToken).ConfigureAwait(false);
+
+        var fromUtcStr = from.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+        var toUtcStr = until.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+
+        string? expectedPreviousHash = null;
+        if (from > DateTimeOffset.MinValue)
+        {
+            var predecessorSql = $"""
+                SELECT integrity_hash
+                FROM {_options.Table}
+                WHERE tenant_id = @TenantId
+                  AND occurred_at < @From
+                ORDER BY occurred_at DESC, id DESC
+                LIMIT 1;
+                """;
+            var predecessorCmd = new CommandDefinition(
+                predecessorSql,
+                new { TenantId = tenantId, From = fromUtcStr },
+                cancellationToken: cancellationToken);
+            expectedPreviousHash = await connection.ExecuteScalarAsync<string?>(predecessorCmd).ConfigureAwait(false);
+        }
+
+        var extendedProjection = _options.IncludeExtendedSecurityColumns
+            ? ", " + """
+                   execution_plane AS ExecutionPlane, organization_id AS OrganizationId, security_classification AS SecurityClassification,
+                   impersonator_type AS ImpersonatorType, impersonator_id AS ImpersonatorId, impersonator_name AS ImpersonatorName,
+                   impersonation_justification AS ImpersonationJustification, impersonation_ticket AS ImpersonationTicket, impersonation_session_id AS ImpersonationSessionId,
+                   metadata AS MetadataJson, key_id AS KeyId
+              """
+            : string.Empty;
+
         var sql = $"""
             SELECT id AS Id, occurred_at AS OccurredAt, tenant_id AS TenantId, source AS Source,
                    actor_type AS ActorType, actor_id AS ActorId, actor_name AS ActorName,
@@ -47,8 +81,9 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
                    resource_type AS ResourceType, resource_id AS ResourceId, aggregate_type AS AggregateType, aggregate_id AS AggregateId,
                    outcome AS Outcome, error_code AS ErrorCode,
                    correlation_id AS CorrelationId, causation_id AS CausationId, request_id AS RequestId, ip_address AS IpAddress, user_agent AS UserAgent,
+                   idempotency_key AS IdempotencyKey,
                    changes AS ChangesJson,
-                   integrity_hash AS IntegrityHash, previous_hash AS PreviousHash
+                   integrity_hash AS IntegrityHash, previous_hash AS PreviousHash{extendedProjection}
             FROM {_options.Table}
             WHERE tenant_id = @TenantId
               AND occurred_at >= @From
@@ -56,27 +91,39 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
             ORDER BY occurred_at ASC, id ASC;
             """;
 
-        var rows = await connection.QueryAsync<IntegrityRow>(sql, new
+        var queryParams = new
         {
             TenantId = tenantId,
-            From = from.ToString("O", CultureInfo.InvariantCulture),
-            To = until.ToString("O", CultureInfo.InvariantCulture)
-        });
+            From = fromUtcStr,
+            To = toUtcStr
+        };
 
         int count = 0;
-        string? expectedPreviousHash = null;
 
-        foreach (var row in rows)
+        await foreach (var row in StreamRowsAsync(connection, sql, queryParams, cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             count++;
 
             var changes = DeserializeChanges(row.ChangesJson);
+            var metadata = DeserializeMetadata(row.MetadataJson);
+            AuditImpersonation? impersonation = null;
+            if (!string.IsNullOrWhiteSpace(row.ImpersonatorId) && !string.IsNullOrWhiteSpace(row.ImpersonationJustification))
+            {
+                var impType = row.ImpersonatorType.HasValue ? (AuditActorType)row.ImpersonatorType.Value : AuditActorType.User;
+                impersonation = new AuditImpersonation(
+                    ImpersonatorId: row.ImpersonatorId,
+                    Justification: row.ImpersonationJustification,
+                    TicketReference: row.ImpersonationTicket,
+                    SessionId: row.ImpersonationSessionId,
+                    ImpersonatorType: impType,
+                    ImpersonatorDisplayName: row.ImpersonatorName);
+            }
 
             var record = new AuditRecord
             {
                 Id = Guid.Parse(row.Id),
-                OccurredAt = DateTimeOffset.Parse(row.OccurredAt, CultureInfo.InvariantCulture),
+                OccurredAt = DateTimeOffset.Parse(row.OccurredAt, CultureInfo.InvariantCulture).ToUniversalTime(),
                 Actor = new AuditActor((AuditActorType)row.ActorType, row.ActorId, row.ActorName),
                 Action = new AuditAction(row.ActionCode),
                 Resource = new AuditResource(row.ResourceType, row.ResourceId, row.AggregateType, row.AggregateId),
@@ -89,13 +136,22 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
                     CausationId: row.CausationId,
                     RequestId: row.RequestId,
                     IpAddress: row.IpAddress,
-                    UserAgent: row.UserAgent),
+                    UserAgent: row.UserAgent,
+                    IdempotencyKey: row.IdempotencyKey,
+                    Metadata: metadata)
+                {
+                    ExecutionPlane = (AuditExecutionPlane)row.ExecutionPlane,
+                    OrganizationId = row.OrganizationId
+                },
                 Changes = changes,
                 IntegrityHash = row.IntegrityHash,
-                PreviousHash = row.PreviousHash
+                PreviousHash = row.PreviousHash,
+                KeyId = row.KeyId,
+                Impersonation = impersonation,
+                SecurityClassification = (AuditSecurityClassification)row.SecurityClassification
             };
 
-            if (count > 1 && row.PreviousHash != expectedPreviousHash)
+            if (!string.Equals(row.PreviousHash, expectedPreviousHash, StringComparison.Ordinal))
             {
                 return new AuditIntegrityVerificationResult(
                     IsValid: false,
@@ -119,6 +175,37 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
         return new AuditIntegrityVerificationResult(IsValid: true, VerifiedCount: count);
     }
 
+    private static async IAsyncEnumerable<IntegrityRow> StreamRowsAsync(
+        IDbConnection connection,
+        string sql,
+        object param,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (connection is DbConnection dbConn)
+        {
+            await foreach (var row in dbConn.QueryUnbufferedAsync<IntegrityRow>(sql, param).WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+            yield break;
+        }
+
+        foreach (var row in connection.Query<IntegrityRow>(
+            new CommandDefinition(sql, param, flags: CommandFlags.None, cancellationToken: cancellationToken)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return row;
+        }
+    }
+
+    private static Dictionary<string, string>? DeserializeMetadata(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        var dict = System.Text.Json.JsonSerializer.Deserialize(json, AuditJsonContext.Default.DictionaryStringString);
+        return dict is { Count: > 0 } ? dict : null;
+    }
+
     private static AuditChange[]? DeserializeChanges(string? json)
     {
         if (string.IsNullOrEmpty(json)) return null;
@@ -134,6 +221,19 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
         }
 
         return result;
+    }
+
+    private static async Task OpenConnectionAsync(IDbConnection connection, CancellationToken cancellationToken)
+    {
+        if (connection is DbConnection dbConn)
+        {
+            if (dbConn.State != ConnectionState.Open)
+                await dbConn.OpenAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else if (connection.State != ConnectionState.Open)
+        {
+            connection.Open();
+        }
     }
 
     [SuppressMessage("Minor Code Smell", "S3459:Unassigned auto-property", Justification = "Instantiated and mapped dynamically by Dapper.")]
@@ -159,8 +259,20 @@ public sealed class SqliteAuditIntegrityVerifier : IAuditIntegrityVerifier
         public string? RequestId { get; set; }
         public string? IpAddress { get; set; }
         public string? UserAgent { get; set; }
+        public string? IdempotencyKey { get; set; }
+        public byte ExecutionPlane { get; set; }
+        public string? OrganizationId { get; set; }
+        public byte SecurityClassification { get; set; }
+        public byte? ImpersonatorType { get; set; }
+        public string? ImpersonatorId { get; set; }
+        public string? ImpersonatorName { get; set; }
+        public string? ImpersonationJustification { get; set; }
+        public string? ImpersonationTicket { get; set; }
+        public string? ImpersonationSessionId { get; set; }
+        public string? MetadataJson { get; set; }
         public string? ChangesJson { get; set; }
         public string? IntegrityHash { get; set; }
         public string? PreviousHash { get; set; }
+        public string? KeyId { get; set; }
     }
 }

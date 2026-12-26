@@ -3,10 +3,13 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>EricksonLopez.Auditing.Showcase</RootNamespace>
+    <AssemblyName>EricksonLopez.Auditing.Showcase</AssemblyName>
     <Description>Official Reference Implementation and Executable Showcase for EricksonLopez.Auditing.</Description>
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);IDE1006;CA1861;CA1859;CA1031;CA1303;CA1812</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,13 +26,18 @@
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.OpenTelemetry\EricksonLopez.Auditing.OpenTelemetry.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.AzureKeyVault\EricksonLopez.Auditing.AzureKeyVault.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Outbox\EricksonLopez.Auditing.Outbox.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Serilog\EricksonLopez.Auditing.Serilog.csproj" />
     <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Testing\EricksonLopez.Auditing.Testing.csproj" />
+    <ProjectReference Include="..\..\src\EricksonLopez.Auditing.Analyzers\EricksonLopez.Auditing.Analyzers.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+    <PackageReference Include="Serilog" />
   </ItemGroup>
 
 </Project>

@@ -25,4 +25,14 @@ public interface IAuditBuilder
     /// <returns>The current <see cref="IAuditBuilder"/> instance for fluent chaining.</returns>
     IAuditBuilder UseStore<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>()
         where TStore : class, IAuditStore;
+
+    /// <summary>Registers an audit enricher to augment records in the logging pipeline.</summary>
+    /// <typeparam name="TEnricher">The type of the enricher implementation.</typeparam>
+    /// <returns>The current <see cref="IAuditBuilder"/> instance for fluent chaining.</returns>
+    IAuditBuilder AddEnricher<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TEnricher>()
+        where TEnricher : class, IAuditEnricher
+    {
+        Services.AddSingleton<IAuditEnricher, TEnricher>();
+        return this;
+    }
 }

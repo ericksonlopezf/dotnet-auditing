@@ -1,7 +1,6 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # Security Policy
 
-`EricksonLopez.Auditing` is designed for compliance-driven, enterprise-grade audit logging where security, non-repudiation, tenant isolation, and forensic data integrity are paramount.
+`EricksonLopez.Auditing` is designed for compliance-driven audit logging where security, non-repudiation, tenant isolation, and forensic data integrity are mandatory.
 
 ---
 
@@ -11,8 +10,9 @@ Only the latest active major and minor releases receive security updates and bug
 
 | Version | Supported          | Target Frameworks           |
 | :---    | :---:              | :---                        |
-| `2.x`   | :white_check_mark: | .NET 8.0, .NET 9.0, .NET 10.0 |
-| `1.x`   | :white_check_mark: | .NET 8.0, .NET 9.0, .NET 10.0 |
+| `3.0.x` | :white_check_mark: | Staged Candidate (`main`) — `.NET 10.0 LTS` (`net10.0`; `Analyzers`: `netstandard2.0`) |
+| `2.0.x` | :warning:          | Latest NuGet.org Stable Baseline (Security Fixes) — `.NET 10.0 LTS` |
+| `< 2.0` | :x:                | End of Support              |
 
 ---
 
@@ -29,7 +29,7 @@ Instead, please send an encrypted or direct email to:
 
 1. Description of the vulnerability and its potential impact.
 2. Steps or minimal code snippet to reproduce the issue.
-3. Affected package(s), versions, and runtime environments (.NET 8/9/10, Native AOT, database engine).
+3. Affected package(s), versions, and runtime environments (.NET 10.0, Native AOT, database engine).
 4. Any proposed fixes or mitigations (if available).
 
 ### Response Timeline:
@@ -63,10 +63,11 @@ Packages are published to NuGet.org using **NuGet Trusted Publishing** via OIDC 
 
 ### SourceLink & Deterministic Builds
 
-All packages are built with:
-* `PublishRepositoryUrl=true` — embeds the source repository URL in the package.
-* `EmbedUntrackedSources=true` — ensures all source files are tracked.
-* `ContinuousIntegrationBuild=true` — enables deterministic builds in CI.
+All packages are built and packed in `publish.yml` with:
+* `PublishRepositoryUrl=true` — embeds the source repository URL in the package (`Directory.Build.props`).
+* `EmbedUntrackedSources=true` — ensures all source files are tracked (`Directory.Build.props`).
+* `ContinuousIntegrationBuild=true` — enables deterministic builds in CI (`publish.yml`).
+* Strong-name signing via 2048-bit RSA key (`EricksonLopez.Auditing.snk`).
 * Symbol packages (`.snupkg`) are published alongside every `.nupkg` with portable PDBs.
 
 ### Dependency Hygiene
@@ -80,7 +81,7 @@ All packages are built with:
 
 ### 1. Multi-Tenant Isolation
 * `TenantId` is mandatory in `AuditContext`. Platform-wide administrative events must explicitly specify `AuditContext.SystemTenantId` (`"system"`).
-* Relational database adapters enforce tenant isolation at the database layer (e.g., PostgreSQL `FORCE ROW LEVEL SECURITY`, SQL Server `SESSION_CONTEXT` security policies, Oracle `SYS_CONTEXT` Virtual Private Database).
+* Relational database adapters with native row-level policy engines enforce isolation at the database layer (PostgreSQL `FORCE ROW LEVEL SECURITY`, SQL Server `SESSION_CONTEXT` security policies, Oracle `SYS_CONTEXT` Virtual Private Database with `DBMS_RLS`); MySQL enforces strict ordinal tenant filtering with binary collation (`utf8mb4_bin`) and sets `@audit_tenant_id` session context.
 * Batch insertions strictly reject mixed-tenant collections with `InvalidOperationException`.
 
 ### 2. Cryptographic Tamper-Evidence
@@ -91,7 +92,7 @@ All packages are built with:
 ### 3. Sensitive Data Protection (Zero-Leakage Invariant)
 * The `AuditSensitivityPipeline` automatically filters known sensitive field names (passwords, tokens, private keys, API secrets, credit card numbers, SSNs, PINs).
 * Explicit redaction (`AuditChange.Redacted(field)`) suppresses values while preserving audit proof of change.
-* One-way cryptographic hashing (`AuditSensitivityPipeline.HashValue(plainText)`) enables equality matching without storing plain-text secrets.
+* Keyed pseudonymization (`AuditSensitivityPipeline.HashValueKeyed(plainText, key)`) uses HMAC-SHA256; `AuditSensitivityPipeline.HashValue(plainText, salt)` provides SHA-256 hashing when salted equality matching is required without storing plain-text secrets.
 
 ### 4. Error Code Boundary
 * `AuditRecord.ErrorCode` must strictly contain structured domain error identifiers (e.g., `AUTHZ_FORBIDDEN_RESOURCE`).

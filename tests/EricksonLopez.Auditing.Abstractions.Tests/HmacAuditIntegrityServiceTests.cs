@@ -74,7 +74,7 @@ public sealed class HmacAuditIntegrityServiceTests
         };
 
         var hash = _service.ComputeHash(record, record.PreviousHash);
-        hash.Should().Be("8b2fd39f9671a7b078e5869ad7015d5faf4624440a2135c31b7f0d25e9861133");
+        hash.Should().Be("c384abd2873bb3364a1f01fcee2b4ecaf6b104490477792c88d7c57a5bcce698");
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class HmacAuditIntegrityServiceTests
         };
 
         var hash = _service.ComputeHash(record, record.PreviousHash);
-        hash.Should().Be("f6b8967ce9a0646ac862f9417e3bd1a2a98ebc5749a8951133ce690708ca9d5e");
+        hash.Should().Be("1cb9cea31097b21946e165f94f2ed79b1200dbcc1ff7893e75e431ee51e0dbdc");
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public sealed class HmacAuditIntegrityServiceTests
         };
 
         var hash = _service.ComputeHash(record, record.PreviousHash);
-        hash.Should().Be("c5dd9916ed4d9af20b52401065fa6314e885cfa59099ce1acb103979915e1371");
+        hash.Should().Be("4b245ad0cb84a4a61a76435a81eb061f6804ecf5080990ded316cbfba36f511d");
     }
 
     [Fact]
@@ -295,6 +295,7 @@ public sealed class HmacAuditIntegrityServiceTests
     [InlineData("RequestId")]
     [InlineData("IpAddress")]
     [InlineData("UserAgent")]
+    [InlineData("IdempotencyKey")]
     [InlineData("PreviousHash")]
     public void Verify_TamperedRecordField_ReturnsFalse(string fieldToTamper)
     {
@@ -313,7 +314,8 @@ public sealed class HmacAuditIntegrityServiceTests
                 CausationId = "cause-1",
                 RequestId = "req-1",
                 IpAddress = "10.0.0.1",
-                UserAgent = "Browser/1.0"
+                UserAgent = "Browser/1.0",
+                IdempotencyKey = "idem-original"
             },
             PreviousHash = "prev-hash-999"
         };
@@ -337,6 +339,7 @@ public sealed class HmacAuditIntegrityServiceTests
             "RequestId" => recordWithHash with { Context = recordWithHash.Context with { RequestId = "tampered-req" } },
             "IpAddress" => recordWithHash with { Context = recordWithHash.Context with { IpAddress = "192.168.0.1" } },
             "UserAgent" => recordWithHash with { Context = recordWithHash.Context with { UserAgent = "TamperedAgent" } },
+            "IdempotencyKey" => recordWithHash with { Context = recordWithHash.Context with { IdempotencyKey = "tampered-idem" } },
             "PreviousHash" => recordWithHash with { PreviousHash = "tampered-prev-hash" },
             _ => throw new ArgumentOutOfRangeException(nameof(fieldToTamper))
         };
@@ -370,7 +373,7 @@ public sealed class HmacAuditIntegrityServiceTests
         var hash = _service.ComputeHash(record, record.PreviousHash);
 
         hash.Should().NotBeNullOrWhiteSpace();
-        hash.Should().Be("53578ce8b5f84b16d71c151ccc3f8baf48686c5e9564483bc8bb4e9041d76468");
+        hash.Should().Be("cb08f4dd6a69d657919626b93df53dfcf004b6a1e88d50ce5bbbe6620bb28909");
 
         var hash2 = _service.ComputeHash(record, record.PreviousHash);
         hash2.Should().Be(hash);
@@ -402,7 +405,7 @@ public sealed class HmacAuditIntegrityServiceTests
         };
 
         var hash = _service.ComputeHash(record, record.PreviousHash);
-        hash.Should().Be("43a22b830565aa366eb72b2e94324a25f37d356dee9415db17bc30e1b4372ced");
+        hash.Should().Be("84ea862683f40fc39cbc8f2acca68a29c665a561a95507833beba6ad6e1d79cc");
 
         var verifiedRecord = record with { IntegrityHash = hash };
         _service.Verify(verifiedRecord).Should().BeTrue();

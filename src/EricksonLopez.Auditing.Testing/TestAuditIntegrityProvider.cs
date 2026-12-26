@@ -22,7 +22,7 @@ public sealed class TestAuditIntegrityProvider : IAuditIntegrityProvider
 
     /// <summary>Initializes a new instance of the <see cref="TestAuditIntegrityProvider"/> class with a custom default key.</summary>
     /// <param name="defaultKey">The default key byte array.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="defaultKey"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentNullException"><paramref name="defaultKey"/> is <see langword="null"/>.</exception>
     public TestAuditIntegrityProvider(byte[] defaultKey)
     {
         _defaultKey = defaultKey ?? throw new ArgumentNullException(nameof(defaultKey));
@@ -32,8 +32,8 @@ public sealed class TestAuditIntegrityProvider : IAuditIntegrityProvider
     /// <param name="tenantId">The tenant identifier to configure.</param>
     /// <param name="key">The cryptographic key byte array.</param>
     /// <returns>The current <see cref="TestAuditIntegrityProvider"/> instance for method chaining.</returns>
-    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is <see langword="null"/> or empty</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/></exception>
+    /// <exception cref="ArgumentException"><paramref name="tenantId"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is <see langword="null"/>.</exception>
     public TestAuditIntegrityProvider SetTenantKey(string tenantId, byte[] key)
     {
         ArgumentException.ThrowIfNullOrEmpty(tenantId);

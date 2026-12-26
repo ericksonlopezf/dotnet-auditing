@@ -1,4 +1,3 @@
-<!-- Copyright © Erickson Lopez. MIT License. -->
 # ADR-0004: Cryptographic Tamper-Evidence via HMAC-SHA256 Chaining
 
 ## Status

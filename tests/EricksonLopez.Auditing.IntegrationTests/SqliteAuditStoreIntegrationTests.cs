@@ -30,34 +30,7 @@ public sealed class SqliteAuditStoreIntegrationTests : IDisposable
         {
             initConn.Open();
             using var cmd = initConn.CreateCommand();
-            cmd.CommandText = """
-                CREATE TABLE IF NOT EXISTS audit_records (
-                    id              TEXT    NOT NULL,
-                    occurred_at     TEXT    NOT NULL,
-                    tenant_id       TEXT    NOT NULL,
-                    source          TEXT    NOT NULL,
-                    actor_type      INTEGER NOT NULL,
-                    actor_id        TEXT    NOT NULL,
-                    actor_name      TEXT    NULL,
-                    action_code     TEXT    NOT NULL,
-                    resource_type   TEXT    NOT NULL,
-                    resource_id     TEXT    NOT NULL,
-                    aggregate_type  TEXT    NULL,
-                    aggregate_id    TEXT    NULL,
-                    outcome         INTEGER NOT NULL,
-                    error_code      TEXT    NULL,
-                    correlation_id  TEXT    NULL,
-                    causation_id    TEXT    NULL,
-                    request_id      TEXT    NULL,
-                    ip_address      TEXT    NULL,
-                    user_agent      TEXT    NULL,
-                    idempotency_key TEXT    NULL,
-                    changes         TEXT    NULL,
-                    integrity_hash  TEXT    NULL,
-                    previous_hash   TEXT    NULL,
-                    PRIMARY KEY (occurred_at ASC, id ASC)
-                );
-                """;
+            cmd.CommandText = MigrationScriptLoader.Load("EricksonLopez.Auditing.Sqlite", "001_initial_schema.sql");
             cmd.ExecuteNonQuery();
         }
 
@@ -186,13 +159,41 @@ public sealed class SqliteAuditStoreIntegrationTests : IDisposable
         var signed1 = r1 with { IntegrityHash = hash1, PreviousHash = null };
         await _store.AppendAsync(signed1);
 
-        // Tamper directly in the database
+        // Verify append-only trigger rejects direct UPDATE, then simulate rogue DBA bypass
         using (var tamperConn = new SqliteConnection($"Data Source={_dbPath}"))
         {
             tamperConn.Open();
-            using var cmd = tamperConn.CreateCommand();
-            cmd.CommandText = $"UPDATE audit_records SET action_code = 'DELETE_EVERYTHING' WHERE id = '{signed1.Id:D}';";
-            cmd.ExecuteNonQuery();
+            using (var blockedCmd = tamperConn.CreateCommand())
+            {
+                blockedCmd.CommandText = $"UPDATE audit_records SET action_code = 'DELETE_EVERYTHING' WHERE id = '{signed1.Id:D}';";
+                Action blockedAct = () => blockedCmd.ExecuteNonQuery();
+                blockedAct.Should().Throw<SqliteException>().WithMessage("*append-only*");
+            }
+
+            using (var dropTrig = tamperConn.CreateCommand())
+            {
+                dropTrig.CommandText = "DROP TRIGGER IF EXISTS tr_audit_records_no_update;";
+                dropTrig.ExecuteNonQuery();
+            }
+
+            try
+            {
+                using var cmd = tamperConn.CreateCommand();
+                cmd.CommandText = $"UPDATE audit_records SET action_code = 'DELETE_EVERYTHING' WHERE id = '{signed1.Id:D}';";
+                cmd.ExecuteNonQuery();
+            }
+            finally
+            {
+                using var restoreTrig = tamperConn.CreateCommand();
+                restoreTrig.CommandText = """
+                    CREATE TRIGGER IF NOT EXISTS tr_audit_records_no_update
+                    BEFORE UPDATE ON audit_records
+                    BEGIN
+                        SELECT RAISE(ABORT, 'Audit records are immutable and append-only.');
+                    END;
+                    """;
+                restoreTrig.ExecuteNonQuery();
+            }
         }
 
         var verifyResult = await _verifier.VerifyChainAsync(
@@ -521,9 +522,30 @@ public sealed class SqliteAuditStoreIntegrationTests : IDisposable
         using (var conn = new SqliteConnection($"Data Source={_dbPath}"))
         {
             conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = $"UPDATE audit_records SET changes = '[]' WHERE id = '{r.Id:D}';";
-            cmd.ExecuteNonQuery();
+            using (var dropTrig = conn.CreateCommand())
+            {
+                dropTrig.CommandText = "DROP TRIGGER IF EXISTS tr_audit_records_no_update;";
+                dropTrig.ExecuteNonQuery();
+            }
+
+            try
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = $"UPDATE audit_records SET changes = '[]' WHERE id = '{r.Id:D}';";
+                cmd.ExecuteNonQuery();
+            }
+            finally
+            {
+                using var restoreTrig = conn.CreateCommand();
+                restoreTrig.CommandText = """
+                    CREATE TRIGGER IF NOT EXISTS tr_audit_records_no_update
+                    BEFORE UPDATE ON audit_records
+                    BEGIN
+                        SELECT RAISE(ABORT, 'Audit records are immutable and append-only.');
+                    END;
+                    """;
+                restoreTrig.ExecuteNonQuery();
+            }
         }
 
         var result = await _store.QueryAsync(new AuditQuery { TenantId = tenant });
@@ -538,16 +560,32 @@ public sealed class SqliteAuditStoreIntegrationTests : IDisposable
     }
 
     [Fact(Timeout = 30000)]
-    public async Task Sqlite_VerifyChain_SubchainStartingWithNonGenesisRecord_Succeeds()
+    public async Task Sqlite_VerifyChain_SubchainWithPredecessor_Succeeds_And_OrphanSubchain_Fails_TV05()
     {
         var tenant = "tenant-subchain";
-        var r = AuditRecordBuilder.BuildDefault(tenantId: tenant);
-        var hash = _hmac.ComputeHash(r, "prior-hash-from-older-record");
-        await _store.AppendAsync(r with { IntegrityHash = hash, PreviousHash = "prior-hash-from-older-record" });
+        var t0 = new DateTimeOffset(2026, 8, 10, 12, 0, 0, TimeSpan.Zero);
+        var rPrev = AuditRecordBuilder.BuildDefault(tenantId: tenant) with { OccurredAt = t0 };
+        var hPrev = _hmac.ComputeHash(rPrev, null);
+        await _store.AppendAsync(rPrev with { IntegrityHash = hPrev, PreviousHash = null });
 
-        var res = await _verifier.VerifyChainAsync(tenant, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var r = AuditRecordBuilder.BuildDefault(tenantId: tenant) with { OccurredAt = t0.AddHours(1) };
+        var hash = _hmac.ComputeHash(r, hPrev);
+        await _store.AppendAsync(r with { IntegrityHash = hash, PreviousHash = hPrev });
+
+        // Partial window starting after rPrev validates against predecessor rPrev
+        var res = await _verifier.VerifyChainAsync(tenant, t0.AddMinutes(30), t0.AddHours(2));
         res.IsValid.Should().BeTrue();
         res.VerifiedCount.Should().Be(1);
+
+        // Orphaned non-genesis record with no predecessor in DB must fail (TV-05)
+        var orphanTenant = "tenant-orphan-tv05";
+        var orphan = AuditRecordBuilder.BuildDefault(tenantId: orphanTenant) with { OccurredAt = t0 };
+        var hOrphan = _hmac.ComputeHash(orphan, "missing-predecessor");
+        await _store.AppendAsync(orphan with { IntegrityHash = hOrphan, PreviousHash = "missing-predecessor" });
+
+        var orphanRes = await _verifier.VerifyChainAsync(orphanTenant, t0.AddMinutes(-5), t0.AddMinutes(5));
+        orphanRes.IsValid.Should().BeFalse();
+        orphanRes.FirstFailedRecordId.Should().Be(orphan.Id);
     }
 
     [Fact(Timeout = 30000)]
@@ -573,6 +611,137 @@ public sealed class SqliteAuditStoreIntegrationTests : IDisposable
 
         var res = await _store.QueryAsync(new AuditQuery { TenantId = tenant, To = null });
         res.Records.Should().HaveCount(1);
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task Sqlite_NonUtcOffsets_SubMsPagination_ExtendedColumns_KeyRotation_And_AtomicBatchRollback_Work()
+    {
+        // Non-UTC DateTimeOffset queries & timestamps normalize to UTC "O"
+        var tenant = "tenant-utc-norm";
+        var istTime = new DateTimeOffset(2026, 8, 22, 18, 30, 0, 500, TimeSpan.FromHours(5.5)).AddTicks(7);
+        var r1Built = AuditRecordBuilder.Create()
+            .WithOccurredAt(istTime)
+            .WithTenant(tenant)
+            .WithActor(AuditActorType.User, "usr-1", "User 1")
+            .WithAction("Create")
+            .WithResource("Doc", "s-1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-sqlite-1")
+            .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl)
+            .WithImpersonation(new AuditImpersonation("admin-1", "Support", "TKT-5", "sess-5", AuditActorType.User, "Admin"))
+            .WithMetadata("env", "staging")
+            .Build();
+        var r1 = r1Built with { OccurredAt = istTime, KeyId = "v1" };
+        var r2 = AuditRecordBuilder.BuildDefault(tenant) with { OccurredAt = istTime.AddTicks(1), KeyId = "v2" };
+
+        var keyProvider = new RotationTestIntegrityProvider();
+        var rotatedHmac = new HmacAuditIntegrityService(keyProvider, new HmacSha256AuditHashAlgorithm());
+        var rotatedVerifier = new SqliteAuditIntegrityVerifier(
+            new SqliteAuditStoreOptions { ConnectionFactory = () => new SqliteConnection($"Data Source={_dbPath}") },
+            rotatedHmac);
+
+        var h1 = rotatedHmac.ComputeHash(r1, null);
+        r1 = r1 with { IntegrityHash = h1, PreviousHash = null };
+        var h2 = rotatedHmac.ComputeHash(r2, h1);
+        r2 = r2 with { IntegrityHash = h2, PreviousHash = h1 };
+
+        await _store.AppendBatchAsync(new[] { r1, r2 });
+
+        // Query using negative UTC offset (-04:00) covering the exact same instant
+        var edtFrom = istTime.ToOffset(TimeSpan.FromHours(-4)).AddSeconds(-1);
+        var edtTo = istTime.ToOffset(TimeSpan.FromHours(-4)).AddSeconds(1);
+        var streamed = new List<AuditRecord>();
+        await foreach (var item in ((IAuditRecordReader)_store).StreamAsync(new AuditQuery { TenantId = tenant, From = edtFrom, To = edtTo, PageSize = 1 }))
+        {
+            streamed.Add(item);
+        }
+
+        streamed.Should().HaveCount(2);
+        streamed[0].Id.Should().Be(r1.Id);
+        streamed[1].Id.Should().Be(r2.Id);
+        streamed[0].KeyId.Should().Be("v1");
+        streamed[0].Context.OrganizationId.Should().Be("org-sqlite-1");
+
+        var ver = await rotatedVerifier.VerifyChainAsync(tenant, edtFrom, edtTo);
+        ver.IsValid.Should().BeTrue();
+        ver.VerifiedCount.Should().Be(2);
+
+        // TX-09: Duplicate key mid-batch rolls back entire batch atomically
+        var txTenant = "tenant-tx09";
+        var okRec = AuditRecordBuilder.BuildDefault(txTenant);
+        Func<Task> failingBatch = async () => await _store.AppendBatchAsync(new[] { okRec, r1 });
+        await failingBatch.Should().ThrowAsync<InvalidOperationException>();
+
+        var rollbackCheck = await _store.QueryAsync(new AuditQuery { TenantId = txTenant });
+        rollbackCheck.Records.Should().BeEmpty();
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task Sqlite_Migration002_UpgradesLegacyV2SchemaCleanly()
+    {
+        var legacyPath = Path.Combine(Path.GetTempPath(), $"audit_legacy_{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var conn = new SqliteConnection($"Data Source={legacyPath}"))
+            {
+                await conn.OpenAsync();
+                await using (var legacyCmd = conn.CreateCommand())
+                {
+                    legacyCmd.CommandText = """
+                        CREATE TABLE audit_records (
+                            id TEXT NOT NULL, occurred_at TEXT NOT NULL, tenant_id TEXT NOT NULL, source TEXT NOT NULL,
+                            actor_type INTEGER NOT NULL, actor_id TEXT NOT NULL, actor_name TEXT NULL,
+                            action_code TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
+                            aggregate_type TEXT NULL, aggregate_id TEXT NULL, outcome INTEGER NOT NULL, error_code TEXT NULL,
+                            correlation_id TEXT NULL, causation_id TEXT NULL, request_id TEXT NULL, ip_address TEXT NULL,
+                            user_agent TEXT NULL, idempotency_key TEXT NULL, changes TEXT NULL,
+                            integrity_hash TEXT NULL, previous_hash TEXT NULL,
+                            PRIMARY KEY (occurred_at ASC, id ASC)
+                        );
+                        """;
+                    await legacyCmd.ExecuteNonQueryAsync();
+                }
+
+                await using (var upCmd = conn.CreateCommand())
+                {
+                    upCmd.CommandText = MigrationScriptLoader.Load("EricksonLopez.Auditing.Sqlite", "002_security_plane_and_impersonation.sql");
+                    await upCmd.ExecuteNonQueryAsync();
+                }
+            }
+
+            var upgradedStore = new SqliteAuditStore(new SqliteAuditStoreOptions
+            {
+                ConnectionFactory = () => new SqliteConnection($"Data Source={legacyPath}")
+            });
+            var rec = AuditRecordBuilder.Create()
+                .WithTenant("t-legacy-up")
+                .WithOrganizationId("org-up")
+                .Build() with
+            { KeyId = "v2" };
+
+            await upgradedStore.AppendAsync(rec);
+            var page = await upgradedStore.QueryAsync(new AuditQuery { TenantId = "t-legacy-up", OrganizationId = "org-up" });
+            page.Records.Should().ContainSingle();
+            page.Records[0].KeyId.Should().Be("v2");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(legacyPath))
+            {
+                try { File.Delete(legacyPath); } catch { }
+            }
+        }
+    }
+
+    private sealed class RotationTestIntegrityProvider : IAuditIntegrityProvider
+    {
+        public ReadOnlyMemory<byte> GetCurrentKey(TenantId tenantId) => new byte[] { 20, 21, 22, 23 };
+
+        public string? GetCurrentKeyId(TenantId tenantId) => "v2";
+
+        public ReadOnlyMemory<byte> GetKey(TenantId tenantId, string? keyId) =>
+            keyId == "v1" ? new byte[] { 10, 11, 12, 13 } : new byte[] { 20, 21, 22, 23 };
     }
 }
 

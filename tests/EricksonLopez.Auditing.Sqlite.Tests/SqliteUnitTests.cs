@@ -423,7 +423,7 @@ public sealed class SqliteUnitTests
             .WithMessage("*ConnectionFactory*");
     }
 
-    // ── Verifier Tests ────────────────────────────────────────────────────────
+    // Verifier Tests
 
     [Fact]
     public void Verifier_Constructor_NullGuards()
@@ -743,13 +743,13 @@ public sealed class SqliteUnitTests
         var result = await verifier.VerifyChainAsync("tenant-iso", from, to);
         result.IsValid.Should().BeTrue();
 
-        conn.ExecutedCommands.Should().HaveCount(1);
-        conn.ExecutedCommands[0].Parameters["From"].Value.Should().Be(from.ToString("O", CultureInfo.InvariantCulture));
-        conn.ExecutedCommands[0].Parameters["To"].Value.Should().Be(to.ToString("O", CultureInfo.InvariantCulture));
+        conn.ExecutedCommands.Should().HaveCount(2);
+        conn.ExecutedCommands[1].Parameters["From"].Value.Should().Be(from.ToString("O", CultureInfo.InvariantCulture));
+        conn.ExecutedCommands[1].Parameters["To"].Value.Should().Be(to.ToString("O", CultureInfo.InvariantCulture));
     }
 
     [Fact]
-    public async Task Verifier_SingleRecordWithPreviousHash_IsValid()
+    public async Task Verifier_SingleRecordWithPreviousHash_FailsWithoutPredecessorAndSucceedsWithPredecessorTV05()
     {
         var hmac = CreateHmacService();
         var conn = new FakeDbConnection();
@@ -757,11 +757,74 @@ public sealed class SqliteUnitTests
         var hash = hmac.ComputeHash(r, "genesis-previous-hash");
         var signed = r with { IntegrityHash = hash, PreviousHash = "genesis-previous-hash" };
 
+        // TV-05: Missing predecessor fails
         conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { signed }, isStringId: true, isStringDate: true));
         var verifier = new SqliteAuditIntegrityVerifier(new SqliteAuditStoreOptions { ConnectionFactory = () => conn }, hmac);
 
-        var result = await verifier.VerifyChainAsync("tenant-genesis", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow);
-        result.IsValid.Should().BeTrue();
+        var failResult = await verifier.VerifyChainAsync("tenant-genesis", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow);
+        failResult.IsValid.Should().BeFalse();
+
+        // Matching predecessor passes
+        conn.ScalarResults.Enqueue("genesis-previous-hash");
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { signed }, isStringId: true, isStringDate: true));
+        var passResult = await verifier.VerifyChainAsync("tenant-genesis", DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow);
+        passResult.IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Extensions_AppliesDecoratorsAndRegistersVerifierAndTransactionalStore()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IAuditIntegrityProvider, TestAuditIntegrityProvider>();
+        services.AddAuditing(c => c.EnableIntegrityChain = true)
+            .UseSqlite(o => o.ConnectionFactory = () => new FakeDbConnection());
+
+        var sp = services.BuildServiceProvider();
+        var store = sp.GetRequiredService<IAuditStore>();
+        store.Should().BeAssignableTo<ITransactionalAuditStore>();
+        store.GetType().Name.Should().Contain("IntegrityAuditStoreDecorator");
+        sp.GetRequiredService<IAuditIntegrityVerifier>().Should().BeOfType<SqliteAuditIntegrityVerifier>();
+        sp.GetRequiredService<ITransactionalAuditStore>().Should().BeSameAs(store);
+    }
+
+    [Fact]
+    public async Task Store_And_Verifier_NormalizeNonUtcDatesToUtc_And_VerifyExtendedSecurityAndKeyId()
+    {
+        var conn = new FakeDbConnection();
+        var options = new SqliteAuditStoreOptions { ConnectionFactory = () => conn };
+        var store = new SqliteAuditStore(options);
+
+        // Non-UTC From/To normalized to UTC (+00:00)
+        var nonUtcFrom = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.FromHours(-4)); // 14:00 UTC
+        var nonUtcTo = new DateTimeOffset(2026, 6, 1, 16, 0, 0, TimeSpan.FromHours(2));    // 14:00 UTC
+        await store.QueryAsync(new AuditQuery { TenantId = "t-utc", From = nonUtcFrom, To = nonUtcTo });
+
+        var qCmd = conn.ExecutedCommands[0];
+        qCmd.Parameters["MinDate"].Value.Should().Be(nonUtcFrom.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        qCmd.Parameters["MaxDate"].Value.Should().Be(nonUtcTo.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+
+        // Invalid non-null ContinuationToken throws ArgumentException
+        var badCursorAct = () => store.QueryAsync(new AuditQuery { TenantId = "t-utc", ContinuationToken = "bad-token" }).AsTask();
+        await badCursorAct.Should().ThrowAsync<ArgumentException>();
+
+        // Verifier preserves IdempotencyKey, KeyId, and 002 extended security columns
+        var hmac = CreateHmacService();
+        var verifier = new SqliteAuditIntegrityVerifier(options, hmac);
+        var rec = AuditRecordBuilder.Create()
+            .WithTenant("t-ext")
+            .WithActor(AuditActorType.User, "u1")
+            .WithExecutionPlane(AuditExecutionPlane.Control)
+            .WithOrganizationId("org-sqlite")
+            .WithSupportImpersonation("sup-1", "T-9", "Investigating", "s-9")
+            .WithIdempotencyKey("idem-sqlite")
+            .Build() with
+        { KeyId = "v1" };
+        var signed = rec with { IntegrityHash = hmac.ComputeHash(rec, null), PreviousHash = null };
+        conn.ReaderQueues.Enqueue(_ => FakeDbDataReaderFactory.Create(new[] { signed }, isStringId: true, isStringDate: true));
+
+        var verifyRes = await verifier.VerifyChainAsync("t-ext", nonUtcFrom, nonUtcTo.AddHours(1));
+        verifyRes.IsValid.Should().BeTrue();
+        verifyRes.VerifiedCount.Should().Be(1);
     }
 
     [Fact]

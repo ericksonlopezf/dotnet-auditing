@@ -6,10 +6,11 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <Description>Transactional outbox storage decorator for EricksonLopez.Auditing. Ensures atomic audit persistence alongside business domain events. AOT-compatible.</Description>
     <PackageTags>$(CommonPackageTags);outbox;transactional-outbox;outbox-pattern;event-driven;messaging;native-aot</PackageTags>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
 </Project>

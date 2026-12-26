@@ -29,7 +29,7 @@ function getAllFiles(dir, filter) {
   let results = [];
   const list = fs.readdirSync(dir);
   for (const item of list) {
-    if (item === 'bin' || item === 'obj' || item === 'node_modules' || item === '.git' || item === '.vs' || item === 'TestResults' || item === 'StrykerOutput' || item === 'results' || item === 'BenchmarkDotNet.Artifacts' || item.startsWith('coveragereport') || item === 'MEGA-AUDIT' || item === 'audit-reports') {
+    if (item === 'bin' || item === 'obj' || item === 'node_modules' || item === '.git' || item === '.vs' || item === 'TestResults' || item === 'StrykerOutput' || item === 'results' || item === 'BenchmarkDotNet.Artifacts' || item.startsWith('coveragereport')) {
       continue;
     }
     const fullPath = path.join(dir, item);

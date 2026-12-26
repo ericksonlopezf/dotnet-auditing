@@ -19,6 +19,8 @@ internal sealed class FakeDbConnection : DbConnection
     public List<FakeDbTransaction> CreatedTransactions { get; } = new();
     public Queue<Func<FakeDbCommand, DbDataReader>> ReaderQueues { get; } = new();
     public Queue<int> NonQueryResults { get; } = new();
+    public Queue<object?> ScalarResults { get; } = new();
+    public Func<FakeDbCommand, Exception?>? OnCommandExecute { get; set; }
 
     [AllowNull]
     public override string ConnectionString { get; set; } = "FakeConnection";
@@ -46,6 +48,7 @@ internal sealed class FakeDbConnection : DbConnection
         return Task.CompletedTask;
     }
 
+    public int BeginTransactionAsyncCalls { get; private set; }
     public bool EnforceAsyncTransaction { get; set; }
     public bool EnforceOpenOnCreateCommand { get; set; }
 
@@ -70,6 +73,7 @@ internal sealed class FakeDbConnection : DbConnection
         {
             throw new InvalidOperationException("Connection must be open to begin a transaction.");
         }
+        BeginTransactionAsyncCalls++;
         var tx = new FakeDbTransaction(this);
         CreatedTransactions.Add(tx);
         return new ValueTask<DbTransaction>(tx);

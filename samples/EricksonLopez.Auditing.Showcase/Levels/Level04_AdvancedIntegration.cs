@@ -2,16 +2,18 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 4 — Advanced Integration: Ambient Scopes, Nesting & Context Enrichment
-/// </summary>
-public static class Level04_AdvancedIntegration
+public sealed class Level04_AdvancedIntegration : ILevel
 {
+    public int LevelNumber => 4;
+    public string Title => "Advanced Integration (Ambient AuditScope, Security Planes & Analyzers)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -34,9 +36,18 @@ public static class Level04_AdvancedIntegration
             ["TriggeredBy"] = "ScheduleWorker"
         }))
         {
-            parentScope.WithMetadata("Environment", "Production");
+            parentScope
+                .WithMetadata("Environment", "Production")
+                .WithTenant("tenant-enterprise")
+                .WithTenant(new TenantId("tenant-enterprise"))
+                .WithCorrelationId("wf-order-fulfillment-880")
+                .WithCausationId("cmd-start-fulfillment-01")
+                .WithActor(new AuditActor(AuditActorType.Service, "workflow-orchestrator", "Workflow Engine"))
+                .WithExecutionPlane(AuditExecutionPlane.Tenant)
+                .WithOrganizationId("org-latam-01")
+                .WithSecurityClassification(AuditSecurityClassification.PrivilegedControl);
 
-            Console.WriteLine($"   • Active Parent Scope: WorkflowId={AuditScope.Current?.Metadata["WorkflowId"]}, Environment={AuditScope.Current?.Metadata["Environment"]}");
+            Console.WriteLine($"   • Active Parent Scope: Tenant={parentScope.EffectiveTenantId}, Plane={parentScope.EffectiveExecutionPlane}, Org={parentScope.EffectiveOrganizationId}, Class={parentScope.EffectiveSecurityClassification}");
 
             // Create record within parent scope
             var parentRecord = new AuditRecord
@@ -56,14 +67,27 @@ public static class Level04_AdvancedIntegration
             Console.WriteLine("   ✓ Record created under Parent Scope.");
 
             Console.WriteLine("\n2. Creating Nested Child Scope (Payment Sub-operation)");
+            // Nested child scope with delegated support impersonation
+            var supportImpersonation = AuditImpersonation.ForSupportSession(
+                impersonatorId: "support-eng-42",
+                ticketReference: "INC-2026-9910",
+                justification: "Investigate stuck payment gateway settlement",
+                sessionId: "sess-imp-77",
+                impersonatorDisplayName: "Support Engineer 42");
+            supportImpersonation.ValidateTarget(
+                new AuditActor(AuditActorType.User, "usr-customer-11"),
+                AuditSecurityClassification.Standard);
+
             using (var childScope = AuditScope.Begin(new Dictionary<string, string>
             {
                 ["SubStep"] = "CapturePayment",
                 ["PaymentProcessor"] = "Stripe"
             }))
             {
-                childScope.WithMetadata("Attempt", "1");
-                Console.WriteLine($"   • Active Child Scope: SubStep={AuditScope.Current?.Metadata["SubStep"]}, Attempt={AuditScope.Current?.Metadata["Attempt"]}");
+                childScope
+                    .WithMetadata("Attempt", "1")
+                    .WithImpersonation(supportImpersonation);
+                Console.WriteLine($"   • Active Child Scope: SubStep={AuditScope.Current?.Metadata["SubStep"]}, Impersonator={AuditScope.Current?.EffectiveImpersonation?.ImpersonatorId}, EffectiveCorrelation={AuditScope.Current?.EffectiveCorrelationId}");
 
                 var childRecord = new AuditRecord
                 {
@@ -88,6 +112,9 @@ public static class Level04_AdvancedIntegration
         }
 
         Console.WriteLine("\n4. Verification after Parent Scope Dispose:");
-        Console.WriteLine($"   • AuditScope.Current is null: {AuditScope.Current is null}\n");
+        Console.WriteLine($"   • AuditScope.Current is null: {AuditScope.Current is null}");
+        Console.WriteLine("   • Compile-Time Roslyn Analyzers (EricksonLopez.Auditing.Analyzers):");
+        Console.WriteLine("     - AUD001 (AuditScopeUsageAnalyzer): Enforces deterministic 'using' disposal on AuditScope.Begin().");
+        Console.WriteLine("     - AUD004 (SyncOverAsyncAnalyzer): Prevents .Result/.Wait()/.GetAwaiter().GetResult() on async auditing APIs.\n");
     }
 }

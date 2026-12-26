@@ -2,17 +2,18 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using EricksonLopez.Auditing.Testing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EricksonLopez.Auditing.Showcase.Levels;
 
-/// <summary>
-/// Level 3 — Real-World Use Cases: Enterprise Business Scenarios Derived from Public API
-/// Covers predefined AuditActions and full enterprise business patterns.
-/// </summary>
-public static class Level03_RealWorldUseCases
+public sealed class Level03_RealWorldUseCases : ILevel
 {
+    public int LevelNumber => 3;
+    public string Title => "Real-World Use Cases (Business Workflows & Permissions)";
+
+    Task ILevel.RunAsync() => RunAsync();
+
     public static async Task RunAsync()
     {
         Console.ForegroundColor = ConsoleColor.Cyan;
@@ -28,7 +29,7 @@ public static class Level03_RealWorldUseCases
         var sp = services.BuildServiceProvider();
         var store = sp.GetRequiredService<IAuditStore>();
 
-        // ── Scenario 1: Authentication & Privilege Elevation ─────────────────────
+        // Scenario 1: Authentication & Privilege Elevation
         Console.WriteLine("── Scenario 1: Authentication and Permission Granting ──");
         var loginRecord = new AuditRecord
         {
@@ -68,7 +69,7 @@ public static class Level03_RealWorldUseCases
         await store.AppendAsync(grantPermRecord);
         Console.WriteLine($"✓ [GRANT_PERMISSION] Role 'FinancialOfficer' granted to 'usr-alice-404'.\n");
 
-        // ── Scenario 2: Modification within Aggregate Hierarchy ─────────────────
+        // Scenario 2: Modification within Aggregate Hierarchy
         Console.WriteLine("── Scenario 2: Sub-entity within Aggregate Root ──");
         var orderItemRecord = new AuditRecord
         {
@@ -96,7 +97,7 @@ public static class Level03_RealWorldUseCases
         Console.WriteLine($"✓ [UPDATE] Item '{orderItemRecord.Resource.Id}' in Aggregate Root Order '{orderItemRecord.Resource.AggregateId}'.");
         Console.WriteLine($"  - Changes recorded with secret redaction.\n");
 
-        // ── Scenario 3: Custom Action and Denial ─────────────────────────────────
+        // Scenario 3: Custom Action and Denial
         Console.WriteLine("── Scenario 3: Custom Action & Access Denial ──");
         var deniedRecord = new AuditRecord
         {
@@ -117,7 +118,7 @@ public static class Level03_RealWorldUseCases
         Console.ResetColor();
         Console.WriteLine();
 
-        // ── Scenario 4: Predefined Lifecycle Actions ────────────────────────────
+        // Scenario 4: Predefined Lifecycle Actions
         Console.WriteLine("── Scenario 4: Predefined Lifecycle Actions — Download, Send, Cancel, Restore ──");
 
         // AuditAction.Download — download protected resource
@@ -193,7 +194,7 @@ public static class Level03_RealWorldUseCases
         await store.AppendAsync(restoreRecord);
         Console.WriteLine($"✓ [RESTORE] Account '{restoreRecord.Resource.Id}' restored from soft delete.");
 
-        // ── Scenario 5: Platform Event via SystemTenantId ────────────────────────
+        // Scenario 5: Platform Event via SystemTenantId
         Console.WriteLine("\n── Scenario 5: Platform Event (AuditContext.SystemTenantId) ──");
         var platformEvent = new AuditRecord
         {
@@ -213,7 +214,7 @@ public static class Level03_RealWorldUseCases
         Console.ResetColor();
         Console.WriteLine("  (Does not belong to any customer tenant — infrastructure scope).\n");
 
-        // ── Summary of Records for Tenant ────────────────────────────────────────
+        // Summary of Records for Tenant
         var allRecords = await store.QueryAsync(new AuditQuery { TenantId = "tenant-fintech" });
         Console.WriteLine($"✓ Total accumulated audit events for 'tenant-fintech': {allRecords.Records.Count}");
     }

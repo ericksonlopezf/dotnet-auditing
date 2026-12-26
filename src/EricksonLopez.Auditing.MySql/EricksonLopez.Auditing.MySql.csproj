@@ -2,9 +2,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
-    <Description>MySQL and MariaDB adapter for EricksonLopez.Auditing. Uses MySqlConnector for high-performance, async-first, AOT-compatible append-only audit persistence.</Description>
-    <PackageTags>$(CommonPackageTags);mysql;mariadb;mysqlconnector;dapper;multi-tenant</PackageTags>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>MySQL and MariaDB adapter for EricksonLopez.Auditing. Uses MySqlConnector for high-performance, async-first append-only audit persistence.</Description>
+    <PackageTags>$(CommonPackageTags);mysql;mariadb;mysqlconnector;dapper;multitenancy;audit-trail;persistence</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
