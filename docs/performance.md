@@ -19,8 +19,9 @@ Techniques, measured BenchmarkDotNet profiles, and engineering best practices to
 
 ## 2. Measured BenchmarkDotNet Microbenchmarks
 
-> **Artifact Source:** `benchmarks/results/baseline.json`  
-> **Environment:** BenchmarkDotNet v0.15.8, Windows 11 (`10.0.26300.10251`), AMD Ryzen 7 9800X3D 4.70 GHz (8 physical/logical cores), `.NET 10.0.14` (SDK `10.0.403`, X64 RyuJIT `x86-64-v4`, `ShortRun` job).
+> **Artifact Sources:**
+> - Regression Baseline (`benchmarks/results/baseline.json`): BenchmarkDotNet v0.15.8, Windows 11 (`10.0.26300.10251`), AMD Ryzen 7 9800X3D 4.70 GHz (8 physical/logical cores), `.NET 10.0.14` (SDK `10.0.403`, X64 RyuJIT `x86-64-v4`, `ShortRun` job).
+> - Committed BDN Disk Artifact (`benchmarks/EricksonLopez.Auditing.Benchmarks/BenchmarkDotNet.Artifacts/results/EricksonLopez.Auditing.Benchmarks.HmacIntegrityBenchmarks-report-github.md`): BenchmarkDotNet v0.15.8, Windows 11 (`10.0.26300.9999`), AMD Ryzen 7 9800X3D, `.NET 10.0.11` (SDK `10.0.400`, `DefaultJob`: `ComputeHash = 481.4 ns / 152 B`, `VerifyHash = 679.2 ns / 152 B`).
 
 | Benchmark Suite | Method | Mean | Allocated | Notes |
 |---|---|---:|---:|---|

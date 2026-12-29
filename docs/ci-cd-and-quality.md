@@ -6,15 +6,14 @@ Comprehensive specification of continuous integration workflows, automated quali
 
 ## 1. GitHub Actions Workflows
 
-The repository is governed by 11 dedicated GitHub Actions workflows ensuring strict adherence to build, test, security, performance, and compliance gates:
+The repository is governed by 10 dedicated GitHub Actions workflows ensuring strict adherence to build, test, security, performance, and compliance gates:
 
 | Workflow | File | Trigger | Purpose |
 | :--- | :--- | :--- | :--- |
 | **CI Orchestrator** | `.github/workflows/ci.yml` | push / PR to `main`, `develop` | Primary continuous integration orchestrator; triggers build, unit tests, and AOT smoke tests |
 | **Build & Test (Reusable)** | `.github/workflows/dotnet-build-test.yml` | `workflow_call` from `ci.yml` | Executes compliance checks, formatting verification, Release build, unit tests, SonarCloud, and Codecov |
 | **Native AOT Smoke Test** | `.github/workflows/aot-smoke-test.yml` | `workflow_call` from `ci.yml` | Publishes and executes `AotSmokeTest` for `linux-x64` with zero trimming/AOT warnings |
-| **Compliance Gate** | `.github/workflows/compliance.yml` | push / PR to `main`, `develop` | Validates solution compliance (`verify-solution-compliance.js`) and `scripts/verify-compliance.ps1` |
-| **Repository Compliance** | `.github/workflows/repo-compliance.yml` | push / PR to `main`, `workflow_dispatch` | Validates `verify-compliance.ps1`, Release build, unit tests, and NuGet packaging on `main` |
+| **Repository Compliance** | `.github/workflows/repo-compliance.yml` | push / PR to `main`, `workflow_dispatch` | Validates `verify-compliance.ps1`, `verify-solution-compliance.js`, `verify-mutation-gate.test.js`, Release build, unit tests, and NuGet packaging on `main` |
 | **Mutation Testing (Stryker)** | `.github/workflows/mutation-testing.yml` | Weekly (Mon 04:00 UTC), dispatch, call | Runs Stryker.NET mutation testing matrix across all 16 source packages with a break threshold of 95% |
 | **Benchmark Baseline Capture** | `.github/workflows/benchmarks.yml` | `workflow_dispatch` (manual) | Runs BenchmarkDotNet on .NET 10 (`net10.0`) and commits markdown performance reports to `benchmarks/results/` |
 | **Weekly Benchmarks** | `.github/workflows/weekly-benchmarks.yml` | Weekly (Sun 02:00 UTC), dispatch | Executes deep statistical BenchmarkDotNet review using the Default Job configuration and validates benchmark gate |
@@ -30,7 +29,7 @@ The repository is governed by 11 dedicated GitHub Actions workflows ensuring str
 graph TD
     subgraph PullRequest["Pull Request & Merge Validation"]
         PR["PR to main / develop"] --> CI["ci.yml"]
-        PR --> COMP["compliance.yml"]
+        PR --> COMP["repo-compliance.yml"]
         PR --> BGATE["benchmark-regression-gate.yml"]
         
         CI --> BT["dotnet-build-test.yml"]
@@ -64,8 +63,8 @@ graph TD
         PUB --> PUB_BGATE["Benchmark Gate Validation"]
         PUB_BGATE --> PUB_MUT["Mutation Gate Validation"]
         PUB_MUT --> PACK["dotnet pack (Release)"]
-        PACK --> SIGSTORE["actions/attest-build-provenance@v2 - Sigstore SLSA Attestation"]
-        SIGSTORE --> NUGET_OIDC["NuGet/login@v1 (OIDC)"]
+        PACK --> SIGSTORE["actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 (v4.2.2) - Sigstore SLSA Attestation"]
+        SIGSTORE --> NUGET_OIDC["NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 (v1.2.0) (OIDC)"]
         NUGET_OIDC --> PUSH_NUGET["dotnet nuget push to NuGet.org"]
     end
 ```
@@ -98,8 +97,8 @@ graph TD
 * **Action:** Publishes and executes `tests/EricksonLopez.Auditing.AotSmokeTest` targeting `linux-x64` with `--self-contained` in `Release` configuration.
 * **Invariant:** Zero trimming/AOT warnings and clean binary exit code 0, guaranteeing Native AOT compatibility for Group A consumers.
 
-### 3.3 Repository Compliance Gate (`compliance.yml`)
-* **Trigger:** Runs on push and PR to `main` and `develop`.
+### 3.3 Repository Compliance Gate (`repo-compliance.yml`)
+* **Trigger:** Runs on push and PR to `main` (and `workflow_dispatch`).
 * **Scripts Executed:**
   * `node scripts/verify-solution-compliance.js`
   * `powershell scripts/verify-compliance.ps1`
@@ -153,8 +152,8 @@ graph TD
   2. Validates Stryker mutation quality gate.
   3. Runs test suite with code coverage verification.
   4. Restores `EricksonLopez.Auditing.snk` (failing fast if missing) and packs all 16 distributable NuGet packages in `Release` configuration with `-p:ContinuousIntegrationBuild=true`.
-  5. Attests packages with Sigstore build provenance (`actions/attest-build-provenance@v2`).
-  6. Authenticates with NuGet.org via short-lived OIDC exchange (`NuGet/login@v1`).
+  5. Attests packages with Sigstore build provenance (`actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8`, `v4.2.2`).
+  6. Authenticates with NuGet.org via short-lived OIDC exchange (`NuGet/login@8d196754b4036150537f80ac539e15c2f1028841`, `v1.2.0`).
   7. Pushes `.nupkg` and `.snupkg` artifacts with `--skip-duplicate`.
   8. Generates GitHub Release with package inventory and changelog link.
 
@@ -202,15 +201,15 @@ Derived from CI triggers and release automation:
 flowchart LR
     Source["Commit to main (Signed)"] --> CI["Deterministic Build - SourceLink & SNK"]
     CI --> Pack["nupkg + snupkg - Portable PDBs"]
-    Pack --> Sigstore["actions/attest-build-provenance (SLSA Provenance)"]
-    Sigstore --> OIDC["NuGet/login@v1 (OIDC Token Exchange)"]
+    Pack --> Sigstore["actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 (v4.2.2, SLSA)"]
+    Sigstore --> OIDC["NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 (v1.2.0, OIDC Token Exchange)"]
     OIDC --> NuGet["NuGet.org (Trusted Publishing)"]
 ```
 
 | Security Layer | Mechanism & Implementation |
 | :--- | :--- |
-| **Identity & Attestation** | Signed SLSA provenance generated via `actions/attest-build-provenance@v2` allowing consumers to verify package origin using `gh attestation verify`. |
-| **Credential-Free Publishing** | NuGet.org Trusted Publishing via OIDC token exchange (`NuGet/login@v1`). No static `NUGET_API_KEY` exists in repository secrets. |
+| **Identity & Attestation** | Signed SLSA provenance generated via `actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8` (`v4.2.2`) allowing consumers to verify package origin using `gh attestation verify`. |
+| **Credential-Free Publishing** | NuGet.org Trusted Publishing via OIDC token exchange (`NuGet/login@8d196754b4036150537f80ac539e15c2f1028841`, `v1.2.0`). No static `NUGET_API_KEY` exists in repository secrets. |
 | **Assembly Authenticity** | Cryptographic strong-name signing via 2048-bit RSA SNK key (`EricksonLopez.Auditing.snk`, `PublicKeyToken=e883f1b2f994ca89`) prevents assembly substitution and spoofing. |
 | **Source Traceability** | SourceLink embeds Git commit SHA and source repository URLs directly within symbol packages (`.snupkg`). |
 | **Dependency Scanning** | Dependabot scans both NuGet dependencies and GitHub Actions monthly/weekly, opening grouping PRs targeting `develop`. |

@@ -4,7 +4,7 @@ Provisioning instructions, database schema DDL scripts, and version migration po
 
 ---
 
-## Release Status: Version 3.0.0 (Candidate)
+## Release Status: Version 3.0.0 (Published on NuGet.org)
 
 > For the complete step-by-step v2.0.0 to v3.0.0 upgrade guide, see [Migration Guide: v2.0.0 to v3.0.0](./migration-v3.md).
 
