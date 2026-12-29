@@ -20,8 +20,8 @@ Techniques, measured BenchmarkDotNet profiles, and engineering best practices to
 ## 2. Measured BenchmarkDotNet Microbenchmarks
 
 > **Artifact Sources:**
-> - Regression Baseline (`benchmarks/results/baseline.json`): BenchmarkDotNet v0.15.8, Windows 11 (`10.0.26300.10251`), AMD Ryzen 7 9800X3D 4.70 GHz (8 physical/logical cores), `.NET 10.0.14` (SDK `10.0.403`, X64 RyuJIT `x86-64-v4`, `ShortRun` job).
-> - Committed BDN Disk Artifact (`benchmarks/EricksonLopez.Auditing.Benchmarks/BenchmarkDotNet.Artifacts/results/EricksonLopez.Auditing.Benchmarks.HmacIntegrityBenchmarks-report-github.md`): BenchmarkDotNet v0.15.8, Windows 11 (`10.0.26300.9999`), AMD Ryzen 7 9800X3D, `.NET 10.0.11` (SDK `10.0.400`, `DefaultJob`: `ComputeHash = 481.4 ns / 152 B`, `VerifyHash = 679.2 ns / 152 B`).
+> - Regression Baseline (`benchmarks/results/baseline.json`): CI regression baseline budgets (`GeneratedAt: 2026-12-13T15:00:00Z`, `MeanNs` and `AllocatedBytes` across 6 benchmark methods; no embedded `Environment` metadata object).
+> - Committed BDN Disk Artifact (`benchmarks/EricksonLopez.Auditing.Benchmarks/BenchmarkDotNet.Artifacts/results/EricksonLopez.Auditing.Benchmarks.HmacIntegrityBenchmarks-report-github.md`): BenchmarkDotNet v0.15.8, `Windows 11 (10.0.26200.9168/25H2/2025Update/HudsonValley2)`, AMD Ryzen 7 9800X3D 4.70 GHz (8 physical / 8 logical cores), `.NET SDK 10.0.400`, `.NET 10.0.11` (`X64 RyuJIT x86-64-v4`, `DefaultJob`: `ComputeHash = 481.4 ns [Error: 7.26 ns, StdDev: 6.43 ns] / 152 B`, `VerifyHash = 679.2 ns [Error: 5.93 ns, StdDev: 5.55 ns] / 152 B`).
 
 | Benchmark Suite | Method | Mean | Allocated | Notes |
 |---|---|---:|---:|---|
